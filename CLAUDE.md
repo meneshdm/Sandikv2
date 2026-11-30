@@ -18,7 +18,8 @@ sonrakine geçmez.
 bunu **kendi hesabıyla** yapar: işlemi yapan kullanıcı (`created_by`/`removed_by`, Log kayıtları) e-posta adresi
 **`claude@myilmaz.tr`** olan `WebUser`dır. Kullanıcının kendi hesabı ya da e-posta adresi bunun için kullanılmaz. Hesap
 henüz yoksa açılması da bir yazma işlemidir, önce izin istenir. Sunucuya yüklenen betikler ve çıktı dosyaları iş
-bitince her zaman silinir (kullanıcı istedi).
+bitince her zaman silinir (kullanıcı istedi). Veritabanına yazan betikler konsolda `TZ=Europe/Istanbul` ile çalıştırılır:
+web uygulaması Türkiye saatiyle, konsol UTC ile yazar; yoksa kayıtlar seyir defterinde 3 saat geride görünür.
 
 ## Her değişiklik için ekran görüntüsü (kullanıcı kuralı)
 
