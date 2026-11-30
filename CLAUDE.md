@@ -14,6 +14,12 @@ erişilmez** — salt okuma da dahil. Kullanıcı 2026-11'de bir kereye mahsus g
 sonrası için bunu açıkça yasakladı. Her erişimden önce ne yapılacağı söylenip izin istenir; bir önceki izin
 sonrakine geçmez.
 
+**Claude'un kimliği (kullanıcı kuralı, 2026-11-30):** Claude veritabanında bir işlem yapacaksa (izin alındıktan sonra)
+bunu **kendi hesabıyla** yapar: işlemi yapan kullanıcı (`created_by`/`removed_by`, Log kayıtları) e-posta adresi
+**`claude@myilmaz.tr`** olan `WebUser`dır. Kullanıcının kendi hesabı ya da e-posta adresi bunun için kullanılmaz. Hesap
+henüz yoksa açılması da bir yazma işlemidir, önce izin istenir. Sunucuya yüklenen betikler ve çıktı dosyaları iş
+bitince her zaman silinir (kullanıcı istedi).
+
 ## Her değişiklik için ekran görüntüsü (kullanıcı kuralı)
 
 Kullanıcı canlıya almadan önce ne yapıldığını görmek istiyor: **görünen her değişiklikten sonra (sayfa, düzen, metin,
