@@ -1,10 +1,13 @@
-from flask import Blueprint, request, url_for, render_template, flash, g, abort
+from urllib.parse import parse_qsl, urlencode
+
+from flask import Blueprint, request, url_for, render_template, flash, g, abort, make_response
 from flask_login import current_user
 from werkzeug.utils import redirect
 
 from sandik.auth import db as auth_db
 from sandik.auth.exceptions import WebUserNotFound
 from sandik.auth.requirement import login_required, web_user_required
+from sandik.general import utils as general_utils
 from sandik.sandik import forms, db, utils
 from sandik.sandik.exceptions import TrustRelationshipAlreadyExist, TrustRelationshipCreationException, \
     MembershipApplicationAlreadyExist, WebUserIsAlreadyMember, SandikAuthorityException, AddMemberException, \
@@ -69,6 +72,34 @@ def update_sandik_page(sandik_id):
 def sandik_detail_page(sandik_id):
     return render_template("sandik/sandik_detail_page.html",
                            page_info=LayoutPI(title="Sandık detayı", active_dropdown="sandik"))
+
+
+# Son seçilen aralık/dilim bu çerezde durur (sandık başına; çerezin yolu sayfanın adresidir).
+MONEY_HISTORY_COOKIE = "sandikv2-para-gecmisi"
+MONEY_HISTORY_COOKIE_MAX_AGE = 365 * 24 * 60 * 60
+
+
+@sandik_page_bp.route("/<int:sandik_id>/para-gecmisi")
+@to_be_member_or_manager_of_sandik_required
+def money_history_page(sandik_id):
+    """Sandıktaki paranın (kasanın) geçmişi; seçimler "Borç geçmişim" ile aynıdır. Ayrıntı: CLAUDE.md."""
+    has_selection = any(name in request.args for name in general_utils.HISTORY_ARG_NAMES)
+    if has_selection:
+        selection_args = request.args
+    else:
+        selection_args = dict(parse_qsl(request.cookies.get(MONEY_HISTORY_COOKIE, "")))
+    g.selection = general_utils.parse_history_selection(selection_args)
+    g.history = utils.get_money_history(sandik=g.sandik, selection=g.selection)
+
+    response = make_response(render_template(
+        "sandik/money_history_page.html", page_info=LayoutPI(title="Sandıktaki para", active_dropdown="sandik"),
+        RANGES=general_utils.HISTORY_RANGES, SLICES=general_utils.HISTORY_SLICES))
+    if has_selection:
+        response.set_cookie(MONEY_HISTORY_COOKIE, urlencode(g.selection["args"]),
+                            max_age=MONEY_HISTORY_COOKIE_MAX_AGE,
+                            path=url_for("sandik_page_bp.money_history_page", sandik_id=sandik_id),
+                            httponly=True, samesite="Lax", secure=request.is_secure)
+    return response
 
 
 @sandik_page_bp.route("/<int:sandik_id>/ozet", methods=["GET", "POST"])

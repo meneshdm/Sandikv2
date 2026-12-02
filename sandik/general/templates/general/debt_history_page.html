@@ -1,5 +1,6 @@
 {% extends "utils/layout.html" %}
 {% import "utils/parts/macros.html" as macros %}
+{% import "utils/parts/history.html" as history %}
 
 {# Borç geçmişi: ana sayfadaki "Mil sonu" sütununun dilim dilim değeri, işareti çevrilerek borç
    olarak gösterilir (borç = -mil sonu; eksi grafikler kafa karıştırıyordu). Hesap
@@ -9,94 +10,13 @@
 
 {% block css_block %}
   <style>
-    .history-controls .control-row {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 6px 10px;
-      margin-bottom: 10px;
-    }
-    .history-controls .control-row:last-child {
-      margin-bottom: 0;
-    }
-    .history-controls .control-label {
-      font-weight: 600;
-      min-width: 52px;
-    }
-    .history-controls form {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 6px;
-      margin: 0;
-    }
-    .history-controls input[type="month"] {
-      width: 150px;
-    }
-    .history-controls select {
-      width: auto;
-    }
-    .history-controls .per-sandik-toggle {
-      font-weight: normal;
-      cursor: pointer;
-      margin: 0;
-    }
-    .history-controls .per-sandik-toggle input {
-      margin: 0 4px 0 0;
-      vertical-align: -2px;
-    }
-    .history-chart {
-      position: relative;
-      height: 300px;
-    }
-    .history-zoom-reset {
-      display: block;
-      margin: 8px 0 0 auto;
-    }
-    @media (max-width: 767px) {
-      .history-chart {
-        height: 240px;
-      }
-      .history-controls input[type="month"] {
-        width: 130px;
-      }
-    }
-    .history-note {
-      font-size: 12px;
-      margin: -10px 0 20px;
-    }
-    /* Tablo varsayılan olarak kapalıdır; <details> javascript olmadan da açılıp kapanır */
-    details.history-table-panel > summary {
-      cursor: pointer;
-      list-style: none;
-      font-weight: 600;
-    }
-    details.history-table-panel > summary::-webkit-details-marker {
-      display: none;
-    }
-    details.history-table-panel > summary .fa-chevron-down {
-      transition: transform 0.15s;
-    }
-    details.history-table-panel[open] > summary .fa-chevron-down {
-      transform: rotate(180deg);
-    }
-    details.history-table-panel:not([open]) > summary {
-      border-bottom: 0;
-    }
-    details.history-table-panel[open] > summary .when-closed,
-    details.history-table-panel:not([open]) > summary .when-open {
-      display: none;
-    }
+    {{ history.history_css() }}
     /* Sandık sandık sütunlar yalnızca seçenek açıkken görünür */
     .history-table .per-sandik {
       display: none;
     }
     .show-per-sandik .history-table .per-sandik {
       display: table-cell;
-    }
-    .history-table td,
-    .history-table th {
-      white-space: nowrap;
     }
   </style>
 {% endblock %}
@@ -126,50 +46,14 @@
     {% else %}
 
       <!-- Seçimler -->
-      <div class="panel panel-default">
-        <div class="panel-body history-controls">
-          <div class="control-row">
-            <span class="control-label">Aralık:</span>
-            <div class="btn-group btn-group-sm">
-              {% for key, range_info in RANGES.items() %}
-                <a class="btn btn-default{% if sel.range == key %} active{% endif %}"
-                   href="{{ url_for('general_page_bp.debt_history_page', aralik=key, dilim=sel.slice) }}">{{ range_info[0] }}</a>
-              {% endfor %}
-            </div>
-          </div>
-          <div class="control-row">
-            <form method="get" action="{{ url_for('general_page_bp.debt_history_page') }}">
-              <input type="month" class="form-control input-sm" name="baslangic" required
-                     value="{{ h.start_date.strftime('%Y-%m') }}" aria-label="Başlangıç ayı" placeholder="YYYY-AA">
-              <span>–</span>
-              <input type="month" class="form-control input-sm" name="bitis" required
-                     value="{{ h.end_date.strftime('%Y-%m') }}" aria-label="Bitiş ayı" placeholder="YYYY-AA">
-              <input type="hidden" name="dilim" value="{{ sel.slice }}">
-              <button type="submit" class="btn btn-sm btn-default">Göster</button>
-            </form>
-          </div>
-          <div class="control-row">
-            <form method="get" action="{{ url_for('general_page_bp.debt_history_page') }}">
-              <label class="control-label" for="history-slice">Dilim:</label>
-              {% for name, value in sel.args.items() if name != "dilim" %}
-                <input type="hidden" name="{{ name }}" value="{{ value }}">
-              {% endfor %}
-              <select id="history-slice" name="dilim" class="form-control input-sm" onchange="this.form.submit()">
-                {% for key, label in SLICES.items() %}
-                  <option value="{{ key }}"{% if sel.slice == key %} selected{% endif %}>{{ label }}</option>
-                {% endfor %}
-              </select>
-              <noscript><button type="submit" class="btn btn-sm btn-default">Göster</button></noscript>
-            </form>
-            {% if h.has_per_sandik %}
-              <label class="per-sandik-toggle">
-                <input type="checkbox" id="per-sandik-toggle">
-                Sandık sandık göster
-              </label>
-            {% endif %}
-          </div>
-        </div>
-      </div>
+      {% call history.history_controls("general_page_bp.debt_history_page", {}, sel, h, RANGES, SLICES) %}
+        {% if h.has_per_sandik %}
+          <label class="history-toggle">
+            <input type="checkbox" id="per-sandik-toggle">
+            Sandık sandık göster
+          </label>
+        {% endif %}
+      {% endcall %}
 
       {% if not h.points %}
         <div class="panel panel-default">
@@ -261,9 +145,7 @@
 
 {% block js_block %}
   {% if g.history.points %}
-    <script src="{{ url_for('static', filename='vendor/chartjs-4.5.1/chart.umd.min.js') }}"></script>
-    <script src="{{ url_for('static', filename='vendor/hammerjs-2.0.8/hammer.min.js') }}"></script>
-    <script src="{{ url_for('static', filename='vendor/chartjs-plugin-zoom-2.2.0/chartjs-plugin-zoom.min.js') }}"></script>
+    {{ history.history_scripts() }}
     <script>
       jQuery(function ($) {
         var HISTORY = {{ g.history.chart|tojson }};
@@ -273,95 +155,8 @@
            içinde değişir, iki gün arasında eğimli bir geçiş yoktur) */
         var manyPoints = HISTORY.labels.length > 40;
         var charts = [];
-
-        /* Yatay eksen: noktalar gerçek tarihlerine yerleşir (gün, UTC: yaz saati kayması olmasın),
-           etiketler veri noktalarından değil ay başlarından gelir. Aralık 2 ay ya da daha kısaysa
-           ayın 15'i de etiketlenir. Sığmayan ay başları takvime oturan adımlarla seyreltilir
-           (2/3/6/12 ayda bir). */
-        var DAY_MS = 24 * 60 * 60 * 1000;
-        var TR_MONTHS = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"];
-        var MONTH_STEPS = [1, 2, 3, 6, 12, 24, 60];
-        var MIN_TICK_WIDTH = 62;
-
-        function isoToX(iso) {
-          var parts = iso.split("-");
-          return Date.UTC(+parts[0], +parts[1] - 1, +parts[2]);
-        }
-
-        var xs = HISTORY.dates.map(isoToX);
-        var xMax = xs[xs.length - 1];
-        var isShortRange = xMax - isoToX(HISTORY.start_date) <= 62 * DAY_MS;
-        /* Eksen ilk noktadan başlar (aylık dilimde ilk nokta ilk ayın sonudur, öncesi boş kalmasın).
-           Kısa aralıkta ise aralığın ilk günüden başlar ki ayın 1'i etiketlensin (haftalık dilimin ilk
-           noktası ayın 1'i olmayabilir); tek noktalı grafikte de eksenin bir genişliği olur. */
-        var xMin = isShortRange || xs.length === 1
-          ? Math.min(isoToX(HISTORY.start_date), xs[0], xMax - DAY_MS) : xs[0];
-
-        /* Yakınlaştırınca etiketler görünen aralığa göre yeniden seçilir (kısa aralıkta ayın 15'i de) */
-        var currentShort = isShortRange;
-
-        function xAxisTicks(maxCount, lo, hi) {
-          var shortRange = hi - lo <= 62 * DAY_MS;
-          currentShort = shortRange;
-          var first = new Date(lo);
-          var monthIndex = first.getUTCFullYear() * 12 + first.getUTCMonth();
-          var monthStarts = [];
-          var ticks = [];
-          for (; ; monthIndex++) {
-            var year = Math.floor(monthIndex / 12);
-            var month = monthIndex % 12;
-            var monthStart = Date.UTC(year, month, 1);
-            if (monthStart > hi) {
-              break;
-            }
-            if (monthStart >= lo) {
-              monthStarts.push({value: monthStart, monthIndex: monthIndex});
-            }
-            if (shortRange) {
-              var middle = Date.UTC(year, month, 15);
-              if (monthStart >= lo) {
-                ticks.push(monthStart);
-              }
-              if (middle >= lo && middle <= hi) {
-                ticks.push(middle);
-              }
-            }
-          }
-          if (!shortRange) {
-            var step = MONTH_STEPS.filter(function (candidate) {
-              return monthStarts.filter(function (m) { return m.monthIndex % candidate === 0; }).length <= maxCount;
-            })[0] || MONTH_STEPS[MONTH_STEPS.length - 1];
-            ticks = monthStarts.filter(function (m) { return m.monthIndex % step === 0; })
-              .map(function (m) { return m.value; });
-          }
-          /* Aralıkta hiç ay başı/ortası yoksa (birkaç günlük aralık) uçlar etiketlenir */
-          return ticks.length ? ticks : [lo, hi];
-        }
-
-        function formatXTick(value) {
-          var day = new Date(value);
-          var monthName = TR_MONTHS[day.getUTCMonth()];
-          if (currentShort || day.getUTCDate() !== 1) {
-            return day.getUTCDate() + " " + monthName;
-          }
-          return monthName + " " + day.getUTCFullYear();
-        }
-
-        function toPoints(values) {
-          return values.map(function (value, i) { return {x: xs[i], y: parseFloat(value)}; });
-        }
-
-        if (window.Hammer) {
-          Hammer.defaults.touchAction = "pan-y";
-        }
-
-        function updateZoomButton(context) {
-          var chart = context.chart;
-          $(chart.canvas).closest(".history-chart").next(".history-zoom-reset").toggle(chart.isZoomedOrPanned());
-          /* Dokunuştan kalan ipucu eski noktayı göstermesin */
-          chart.tooltip.setActiveElements([], {x: 0, y: 0});
-          chart.update("none");
-        }
+        var axis = new HistoryChart.TimeAxis(HISTORY.dates, HISTORY.start_date);
+        var toPoints = axis.toPoints;
 
         function isPerSandikShown() {
           return $("#debt-history").hasClass("show-per-sandik");
@@ -416,15 +211,8 @@
                   position: "bottom",
                   labels: {boxWidth: 12, boxHeight: 12}
                 },
-                /* Yakınlaştırma / kaydırma (kullanıcı istedi): telefonda iki parmakla yakınlaştırılır, tek parmakla
-                   yana kaydırılır (dikey kaydırma sayfayı kaydırır); bilgisayarda Ctrl + tekerlek ve sürükleme.
-                   Eklenti yüklenmediyse bu ayar yok sayılır. */
-                zoom: {
-                  limits: {x: {min: "original", max: "original", minRange: 7 * DAY_MS}},
-                  pan: {enabled: true, mode: "x", onPanComplete: updateZoomButton},
-                  zoom: {wheel: {enabled: true, modifierKey: "ctrl"}, pinch: {enabled: true}, mode: "x",
-                         onZoomComplete: updateZoomButton}
-                },
+                /* Yakınlaştırma / kaydırma (kullanıcı istedi), bkz. history_chart.js */
+                zoom: HistoryChart.zoomOptions(),
                 tooltip: {
                   callbacks: {
                     title: function (items) { return HISTORY.labels[items[0].dataIndex]; },
@@ -435,45 +223,19 @@
                 }
               },
               scales: {
-                x: {
-                  type: "linear",
-                  min: xMin,
-                  max: xMax,
-                  afterBuildTicks: function (axis) {
-                    var maxCount = Math.max(2, Math.floor((axis.width || 300) / MIN_TICK_WIDTH));
-                    axis.ticks = xAxisTicks(maxCount, axis.min, axis.max).map(function (value) { return {value: value}; });
-                  },
-                  ticks: {maxRotation: 0, autoSkip: false, callback: formatXTick}
-                },
+                x: axis.scale(),
                 y: {
                   ticks: {
                     callback: function (value) { return formatMoney(value, group.currency); }
                   },
-                  grid: {
-                    /* Sıfır çizgisi belirgin */
-                    color: function (ctx) { return ctx.tick && ctx.tick.value === 0 ? "#98a6ad" : "rgba(0, 0, 0, 0.06)"; },
-                    lineWidth: function (ctx) { return ctx.tick && ctx.tick.value === 0 ? 2 : 1; }
-                  }
+                  grid: HistoryChart.zeroLineGrid()
                 }
               }
             }
           }));
         });
 
-        /* "Tümünü göster": yakınlaştırmayı sıfırlar; yalnızca yakınlaştırılmış / kaydırılmışken görünür */
-        charts.forEach(function (chart) {
-          if (!chart.resetZoom) {
-            return;
-          }
-          $('<button type="button" class="btn btn-default btn-xs history-zoom-reset">' +
-            '<i class="fa fa-search-minus"></i> Tümünü göster</button>')
-            .hide()
-            .insertAfter($(chart.canvas).closest(".history-chart"))
-            .on("click", function () {
-              chart.resetZoom();
-              $(this).hide();
-            });
-        });
+        charts.forEach(HistoryChart.addZoomResetButton);
 
         var $toggle = $("#per-sandik-toggle");
         $toggle.prop("checked", isPerSandikShown());

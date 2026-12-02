@@ -1,0 +1,264 @@
+{% extends "utils/layout.html" %}
+{% import "utils/parts/macros.html" as macros %}
+{% import "utils/parts/history.html" as history %}
+
+{# Sandıktaki para: sandığın kasasındaki paranın (bütün girişler - bütün çıkışlar) dilim dilim değeri; son noktası
+   sandık detayındaki "Son durum"dur. İsteyen üyelerdeki borcu ve ikisinin toplamını da görür. Hesap
+   sandik/utils.py -> get_money_history; ayrıntı CLAUDE.md -> "Sandıktaki para". #}
+
+{% set DEBT_STORAGE_KEY = "sandikv2-para-gecmisi-borc" %}
+
+{% block css_block %}
+  <style>
+    {{ history.history_css() }}
+    .money-now {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 28px;
+      align-items: baseline;
+    }
+    .money-now .item .k {
+      display: block;
+      font-size: 12px;
+      color: #98a6ad;
+    }
+    .money-now .item .v {
+      font-size: 20px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .money-now .item.main .v {
+      font-size: 26px;
+      color: #1a9bd7;
+    }
+    /* Borç ve toplam yalnızca seçenek açıkken görünür (tablo sütunları ve üstteki rakamlar) */
+    #money-history .with-debt {
+      display: none;
+    }
+    #money-history.show-debt .with-debt {
+      display: block;
+    }
+    #money-history.show-debt .history-table .with-debt {
+      display: table-cell;
+    }
+    #money-history .with-debt-inline {
+      display: none;
+    }
+    #money-history.show-debt .with-debt-inline {
+      display: inline;
+    }
+  </style>
+{% endblock %}
+
+{% block content_block %}
+  {% set h = g.history %}
+  {% set sel = g.selection %}
+  {% set today_index = h.points|length - 1 %}
+  {{ macros.page_header(page_info.title) }}
+  <div class="wrapper-md" id="money-history">
+    <script>
+      /* Borç seçimi ilk boyamadan önce uygulanır (sütunlar bir an görünmesin) */
+      (function () {
+        try {
+          if (localStorage.getItem("{{ DEBT_STORAGE_KEY }}") === "1") {
+            document.getElementById("money-history").className += " show-debt";
+          }
+        } catch (e) {}
+      })();
+    </script>
+
+    <!-- Seçimler -->
+    {% call history.history_controls("sandik_page_bp.money_history_page", {"sandik_id": g.sandik.id}, sel, h, RANGES, SLICES) %}
+      <label class="history-toggle">
+        <input type="checkbox" id="debt-toggle">
+        Üyelerdeki borcu da göster
+      </label>
+    {% endcall %}
+
+    {% if not h.points %}
+      <div class="panel panel-default">
+        <div class="panel-body text-center text-muted">Seçilen aralıkta gösterilecek gün yok.</div>
+      </div>
+    {% else %}
+
+      <div class="panel panel-default">
+        <div class="panel-body">
+          <!-- Aralığın son günündeki (çoğunlukla bugün) değerler -->
+          <div class="money-now m-b">
+            <div class="item main">
+              <span class="k">Sandıktaki para{% if h.points[today_index] == h.today %} (bugün){% else %} ({{ h.labels[today_index] }}){% endif %}</span>
+              <span class="v">{{ h.cash[today_index]|money(g.sandik) }}</span>
+            </div>
+            <div class="item with-debt">
+              <span class="k">Üyelerdeki borç</span>
+              <span class="v">{{ h.debt[today_index]|money(g.sandik) }}</span>
+            </div>
+            <div class="item with-debt">
+              <span class="k">Toplam</span>
+              <span class="v">{{ h.total[today_index]|money(g.sandik) }}</span>
+            </div>
+          </div>
+          <div class="history-chart"><canvas id="money-history-canvas"></canvas></div>
+        </div>
+      </div>
+      <div class="text-muted history-note">
+        Sandıktaki para: bugüne kadar sandığa yatırılan bütün paradan, sandıktan çıkan bütün para (verilen borçlar,
+        iadeler, ayrılan üyelere ödenenler) düşüldükten sonra kalan tutar; bugünkü değeri sandık detayındaki "Son
+        durum"dur. Her nokta dilimin son günündeki tutardır, son nokta bugündür.
+        <span class="with-debt-inline">Üyelerdeki borç: verilen borçların henüz geri ödenmemiş kısmı.
+          Toplam ikisinin toplamıdır, yani sandığın bütün parası.</span>
+        Grafiği iki parmakla büyütüp küçültebilir, yana kaydırabilirsiniz (bilgisayarda Ctrl + fare tekerleği ve
+        sürükleme).
+        {% if h.undated_count %}
+          {{ h.undated_count }} tarihsiz hareket ({{ h.undated_before.year }}'dan önceki bir tarihle girilmiş) sandığın
+          ilk gerçek gününe sayıldı.
+        {% endif %}
+      </div>
+
+      <!-- Tablo: varsayılan olarak kapalı -->
+      <details class="panel panel-default history-table-panel">
+        <summary class="panel-heading">
+          <span class="when-closed">Tabloyu göster</span><span class="when-open">Tabloyu gizle</span>
+          <i class="fas fa-chevron-down pull-right"></i>
+        </summary>
+        <div class="table-responsive">
+          <table class="table table-striped table-bordered history-table" style="margin-bottom: 0;">
+            <thead>
+              <tr class="text-center font-bold">
+                <th>Tarih</th>
+                <th class="text-center">Sandıktaki para</th>
+                <th class="text-center">Değişim</th>
+                <th class="text-center with-debt">Üyelerdeki borç</th>
+                <th class="text-center with-debt">Toplam</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for i in h.row_indexes %}
+                {% set change = h.cash_change[i] %}
+                <tr class="text-center">
+                  <td class="text-left">
+                    {{ h.labels[i] }}{% if h.points[i] == h.today %} <span class="text-muted">(bugün)</span>{% endif %}
+                  </td>
+                  <td class="font-bold{% if h.cash[i] < 0 %} text-danger{% endif %}">{{ h.cash[i]|money(g.sandik) }}</td>
+                  <td class="{% if change is none or change == 0 %}text-muted{% elif change > 0 %}text-success{% else %}text-danger{% endif %}">
+                    {% if change is none %}–{% elif change > 0 %}+{{ change|money(g.sandik) }}{% else %}{{ change|money(g.sandik) }}{% endif %}
+                  </td>
+                  <td class="with-debt">{{ h.debt[i]|money(g.sandik) }}</td>
+                  <td class="with-debt">{{ h.total[i]|money(g.sandik) }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% if h.lists_only_changes %}
+          <div class="panel-footer text-muted" style="font-size: 12px;">
+            Yalnızca sandıktaki paranın ya da üyelerdeki borcun değiştiği günler listelenmiştir.
+          </div>
+        {% endif %}
+      </details>
+
+    {% endif %}
+  </div>
+{% endblock %}
+
+{% block js_block %}
+  {% if g.history.points %}
+    {{ history.history_scripts() }}
+    <script>
+      jQuery(function ($) {
+        var HISTORY = {{ g.history.chart|tojson }};
+        var CASH_COLOR = "#1a9bd7";
+        var DEBT_COLOR = "#ff9800";
+        var TOTAL_COLOR = "#3a3f51";
+        /* Günlük/haftalık uzun aralıklar: noktalar gizlenir, çizgi basamaklı çizilir */
+        var manyPoints = HISTORY.labels.length > 40;
+        var axis = new HistoryChart.TimeAxis(HISTORY.dates, HISTORY.start_date);
+        var $page = $("#money-history");
+
+        function isDebtShown() {
+          return $page.hasClass("show-debt");
+        }
+
+        function line(label, values, color, extra) {
+          return $.extend({
+            label: label,
+            data: axis.toPoints(values),
+            borderColor: color,
+            backgroundColor: color,
+            borderWidth: manyPoints ? 2 : 3,
+            pointRadius: manyPoints ? 0 : 3,
+            stepped: manyPoints ? "after" : false,
+            /* Eksenin uçlarındaki noktalar yarım kesilmesin */
+            clip: 6,
+            fill: false
+          }, extra);
+        }
+
+        var chart = new Chart(document.getElementById("money-history-canvas"), {
+          type: "line",
+          data: {
+            datasets: [
+              line("Sandıktaki para", HISTORY.cash, CASH_COLOR, {
+                /* Sıfırın üstü mavi, altı (sandık eksiye düştüyse) kırmızı taranır */
+                fill: {target: "origin", above: "rgba(26, 155, 215, 0.12)", below: "rgba(240, 80, 80, 0.15)"},
+                order: 0
+              }),
+              line("Üyelerdeki borç", HISTORY.debt, DEBT_COLOR, {
+                borderWidth: manyPoints ? 1.5 : 2, pointRadius: manyPoints ? 0 : 2,
+                hidden: !isDebtShown(), withDebt: true, order: 1
+              }),
+              line("Toplam", HISTORY.total, TOTAL_COLOR, {
+                borderWidth: manyPoints ? 1.5 : 2, pointRadius: manyPoints ? 0 : 2, borderDash: [6, 4],
+                hidden: !isDebtShown(), withDebt: true, order: 2
+              })
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: HISTORY.labels.length > 400 ? false : undefined,
+            interaction: {mode: "index", intersect: false},
+            plugins: {
+              legend: {display: isDebtShown(), position: "bottom", labels: {boxWidth: 12, boxHeight: 12}},
+              /* Yakınlaştırma / kaydırma, bkz. history_chart.js */
+              zoom: HistoryChart.zoomOptions(),
+              tooltip: {
+                callbacks: {
+                  title: function (items) { return HISTORY.labels[items[0].dataIndex]; },
+                  label: function (ctx) {
+                    return ctx.dataset.label + ": " + formatMoneyWithSymbol(ctx.parsed.y, HISTORY.currency);
+                  }
+                }
+              }
+            },
+            scales: {
+              x: axis.scale(),
+              y: {
+                ticks: {callback: function (value) { return formatMoney(value, HISTORY.currency); }},
+                grid: HistoryChart.zeroLineGrid()
+              }
+            }
+          }
+        });
+        HistoryChart.addZoomResetButton(chart);
+
+        var $toggle = $("#debt-toggle");
+        $toggle.prop("checked", isDebtShown());
+        $toggle.on("change", function () {
+          var shown = this.checked;
+          $page.toggleClass("show-debt", shown);
+          try {
+            localStorage.setItem("{{ DEBT_STORAGE_KEY }}", shown ? "1" : "0");
+          } catch (e) {}
+          chart.data.datasets.forEach(function (dataset) {
+            if (dataset.withDebt) {
+              dataset.hidden = !shown;
+            }
+          });
+          chart.options.plugins.legend.display = shown;
+          chart.update();
+        });
+      });
+    </script>
+  {% endif %}
+{% endblock %}

@@ -5,7 +5,7 @@ from pony.orm import flush, select, desc
 from sandik.sandik.exceptions import TrustRelationshipAlreadyExist, TrustRelationshipCreationException, \
     MembershipApplicationAlreadyExist, WebUserIsAlreadyMember, ThereIsNotSandikAuthority
 from sandik.utils.db_models import Sandik, Log, SandikAuthorityType, Member, Share, TrustRelationship, \
-    get_updated_fields, SmsPackage, SandikRule
+    get_updated_fields, SmsPackage, SandikRule, MoneyTransaction, SubReceipt
 from sandik.utils.sorting import turkish_sort_key
 
 
@@ -355,3 +355,25 @@ def remove_sandik_rule(sandik_rule, deleted_by):
 ########################################################################################################################
 ########################################################################################################################
 """
+
+
+# --- Sandıktaki paranın geçmişi (utils.get_money_history) ---
+# Satırlar entity değil düz demettir; başlarındaki kimlik bilerek seçilir: Pony, birincil anahtar içermeyen
+# demet sorgularına DISTINCT ekler ve aynı gün aynı tutardaki iki kayıt teke inerdi.
+
+def select_money_transaction_rows_of_sandik(sandik):
+    """(id, tarih, tür, tutar): sandığın bütün para giriş/çıkışları (ayrılmış üyelerinkiler dahil)."""
+    return select((mt.id, mt.date, mt.type, mt.amount) for mt in MoneyTransaction
+                  if mt.member_ref.sandik_ref == sandik)[:]
+
+
+def select_debt_rows_of_sandik(sandik):
+    """(id, borcun verildiği para çıkışının tarihi, tutar)"""
+    return select((sr.id, sr.money_transaction_ref.date, sr.amount) for sr in SubReceipt
+                  if sr.debt_ref and sr.money_transaction_ref.member_ref.sandik_ref == sandik)[:]
+
+
+def select_installment_payment_rows_of_sandik(sandik):
+    """(id, ödemenin para işleminin tarihi, ödemenin kaydedildiği an, tutar)"""
+    return select((sr.id, sr.money_transaction_ref.date, sr.creation_time, sr.amount) for sr in SubReceipt
+                  if sr.installment_ref and sr.money_transaction_ref.member_ref.sandik_ref == sandik)[:]

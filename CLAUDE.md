@@ -234,6 +234,10 @@ sayfa `general/page.py` → `debt_history_page`, şablon `general/debt_history_p
   grafiğin altında "Tümünü göster" çıkar (`resetZoom`); bitince dokunuştan kalan ipucu kapatılır. Eksen etiketleri
   görünen aralığa göre yeniden seçilir (`xAxisTicks(maxCount, lo, hi)`; 2 aydan kısa görünümde ayın 15'i de).
   Cüzdan'ın geçmiş grafiğinde de aynısı vardır.
+- **Grafik kodunun ortak kısmı `my_custom/js/history_chart.js`tedir** (`HistoryChart.TimeAxis`: zaman ekseni ve
+  ay başı etiketleri, `zoomOptions`, `addZoomResetButton`, `zeroLineGrid`); stiller, aralık/dilim seçimi ve betik
+  etiketleri `utils/parts/history.html` makrolarındadır. "Sandıktaki para" sayfası da bunları kullanır; eksende ya da
+  yakınlaştırmada yapılan değişiklik iki sayfayı birden etkiler.
 - **Tablo varsayılan olarak kapalıdır** (kullanıcı istedi), `<details>` ile açılır; açık/kapalı durumu
   saklanmaz, sayfa her açılışta kapalı gelir.
 - Farklı para birimleri toplanmaz: sandıklar birime göre gruplanır, her grubun ayrı grafiği vardır.
@@ -246,6 +250,28 @@ sayfa `general/page.py` → `debt_history_page`, şablon `general/debt_history_p
   kullanılır.
 - Bağlam sözlüğünde `values`, `items`, `keys` gibi anahtar adları kullanılmaz: Jinja `h.values`'u
   sözlüğün kendi metoduna çözer (bu yüzden `member_values`).
+
+## Sandıktaki para (`/sandik/<id>/para-gecmisi`)
+
+Sandığın kasasındaki paranın geçmişini grafik + tablo olarak gösterir (bir üye istedi: "sandıktaki paranın gün, ay,
+yıl bazında durumu"). Üyeye ve sandık yetkilisine açıktır (`to_be_member_or_manager_of_sandik_required`, sandık
+detayıyla aynı); sol menü → Sandık → "Sandıktaki para" ve sandık detayındaki "Son durum" kartının altından gidilir.
+Hesap `sandik/utils.py` → `get_money_history`, sorgular `sandik/db.py` → `select_*_of_sandik`, sayfa
+`sandik/page.py` → `money_history_page`, şablon `sandik/money_history_page.html`, testler `tests/test_money_history.py`.
+
+- **Sandıktaki para = bütün para girişleri - bütün para çıkışları** (para işleminin tarihinde). Bugünkü değeri
+  `Sandik.get_final_status()` ("Son durum") ile aynıdır; test sabitler. Ayrılmış üyelerin işlemleri de sayılır: parası
+  o gün sandıktaydı, ayrılırken yapılan iade de bir para çıkışıdır (son durum ise yalnızca aktif üyelerin aidatını
+  sayar; ayrılan üyenin aidatı iade edildiği için ikisi bugün aynı çıkar). Veride tutarsızlık varsa (aşırı dağıtılmış
+  işlem, yarım kalmış üye silmesi) son nokta "Son durum"dan farklı olabilir.
+- İsteğe bağlı ("Üyelerdeki borcu da göster", `localStorage["sandikv2-para-gecmisi-borc"]`): **üyelerdeki borç** =
+  verilen borç (borcu veren para çıkışının tarihinde) - ödenen taksit (para işleminin tarihi ile ödemenin kaydedildiği
+  andan hangisi geçse; işleme konmamış paradan sonradan ödenen taksit o gün ödenmiştir); **toplam** = ikisinin toplamı.
+  Bugünkü borç `sum_of_debts() - sum_of_paid_installments()`tır.
+- Gelecek tarihli kayıtlar bugüne, tarihsiz (`UNDATED_BEFORE`dan eski) kayıtlar sandığın ilk gerçek gününe sayılır.
+- Aralık/dilim seçimi, dilim sonları ve tablo kuralları "Borç geçmişim" ile ortaktır (`general/utils.py` →
+  `parse_history_selection`, `history_point_dates`, `values_at`, `last_day_of_month`); son seçim sandık başına
+  `sandikv2-para-gecmisi` çerezinde durur (yolu sayfanın adresi). Tabloda ayrıca bir önceki satıra göre "Değişim" vardır.
 
 ## Cüzdan bağlantısı (`/cuzdan-baglantisi`, `/api/borc-gecmisi`)
 

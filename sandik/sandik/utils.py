@@ -1,13 +1,13 @@
 import os
 import re
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from flask import url_for
 from pony.orm import flush, select
 
 from sandik.bot.sms import SmsBot
-from sandik.general import db as general_db
+from sandik.general import db as general_db, utils as general_utils
 from sandik.sandik import db
 from sandik.sandik.exceptions import MaxShareCountExceed, NotActiveMemberException, ThereIsUnpaidDebtOfMemberException, \
     ThereIsUnpaidAmountOfLoanedException, NotActiveShareException, ThereIsUnpaidDebtOfShareException, InvalidSmsType, \
@@ -537,3 +537,113 @@ def get_borrowing_priority(sandik):
         ordered_shares.append(share)
 
     return ordered_shares
+
+
+"""
+########################################################################################################################
+###########################################  Sandıktaki paranın geçmişi  ##############################################
+########################################################################################################################
+"""
+# Sandıktaki para (kasa) = bütün para girişleri - bütün para çıkışları; bugünkü değeri sandık detayındaki "Son durum"
+# (`Sandik.get_final_status`) ile aynıdır. Geçmiş saklanmaz, bugünkü kayıtlardan hesaplanır. Aralık/dilim seçimi ve
+# dilim sonları "Borç geçmişim" ile ortaktır (general/utils.py). Ayrıntı: CLAUDE.md -> "Sandıktaki para".
+
+
+def _money_history_events(sandik, today):
+    """Sandıktaki parayı ve üyelerdeki (geri ödenmemiş) borcu değiştiren olaylar, artan sırada:
+    `{"cash": [(gün, değişim), ...], "debt": [...]}`.
+
+    Kasa: para girişi +, para çıkışı - (borç, iade, üye ayrılışı), para işleminin tarihinde. Ayrılmış üyelerin
+    işlemleri de sayılır: parası o gün sandıktaydı; ayrılırken iadesi de bir para çıkışıdır.
+    Üyelerdeki borç: verilen borç + (borcu veren para çıkışının tarihinde), taksit ödemesi - (para işleminin tarihi
+    ile ödemenin kaydedildiği andan hangisi geçse; işleme konmamış paradan sonradan ödenen taksit o gün ödenmiştir).
+
+    Gelecek tarihli kayıtlar bugüne çekilir (bugünkü değer onları zaten sayıyor). Tarihsiz kayıtlar
+    (`general_utils.UNDATED_BEFORE`dan eski) sandığın ilk gerçek gününe çekilir.
+    """
+    cash, debt = [], []
+    for _, day, mt_type, amount in db.select_money_transaction_rows_of_sandik(sandik):
+        cash.append((min(day, today), amount if mt_type == MoneyTransaction.TYPE.REVENUE else -amount))
+    for _, day, amount in db.select_debt_rows_of_sandik(sandik):
+        debt.append((min(day, today), amount))
+    for _, day, creation_time, amount in db.select_installment_payment_rows_of_sandik(sandik):
+        debt.append((min(max(day, creation_time.date()), today), -amount))
+
+    undated_before = general_utils.UNDATED_BEFORE
+    real_days = [day for day, _ in cash + debt if day >= undated_before]
+    first_day = min(real_days) if real_days else today
+    undated_count = 0
+    events = {}
+    for name, series in (("cash", cash), ("debt", debt)):
+        undated_count += sum(1 for day, _ in series if day < undated_before)
+        series = [(first_day if day < undated_before else day, delta) for day, delta in series]
+        series.sort(key=lambda event: event[0])
+        events[name] = series
+    return events, undated_count
+
+
+def get_money_history(sandik, selection, today=None):
+    """Sandıktaki paranın (ve üyelerdeki borcun) dilim dilim değeri.
+
+    Seçim `general_utils.parse_history_selection` ile okunur. Bugünle biten noktanın kasa değeri
+    `sandik.get_final_status()`, borç değeri `sum_of_debts() - sum_of_paid_installments()`tır
+    (`tests/test_money_history.py`).
+    """
+    today = today or date.today()
+    events, undated_count = _money_history_events(sandik=sandik, today=today)
+
+    if selection["range"] is None:
+        start_date = period_utils.period_to_date(selection["start_period"])
+        end_date = min(general_utils.last_day_of_month(period_utils.period_to_date(selection["end_period"])), today)
+    else:
+        month_count = general_utils.HISTORY_RANGES[selection["range"]][1]
+        if month_count is None:
+            first_days = [series[0][0] for series in events.values() if series]
+            if sandik.date_of_opening >= general_utils.UNDATED_BEFORE:
+                first_days.append(sandik.date_of_opening)
+            start_date = min(first_days).replace(day=1) if first_days else today.replace(day=1)
+        else:
+            start_date = period_utils.period_to_date(
+                period_utils.get_period_by_difference(period_utils.date_to_period(today), -(month_count - 1)))
+        end_date = today
+
+    points = general_utils.history_point_dates(start_date=start_date, end_date=end_date,
+                                               history_slice=selection["slice"])
+    cash = general_utils.values_at(events["cash"], points)
+    debt = general_utils.values_at(events["debt"], points)
+    total = [cash_value + debt_value for cash_value, debt_value in zip(cash, debt)]
+
+    # Tablo satırları en yeniden eskiye; günlük/haftalık dilimde yalnızca değişen satırlar (ilk ve son nokta her zaman)
+    lists_only_changes = selection["slice"] in general_utils.HISTORY_SLICES_LISTING_ONLY_CHANGES
+    row_indexes = [i for i in range(len(points))
+                   if not (lists_only_changes and 0 < i < len(points) - 1
+                           and cash[i] == cash[i - 1] and debt[i] == debt[i - 1])]
+    row_indexes.reverse()
+
+    labels = [point.strftime("%d.%m.%Y") for point in points]
+    return {
+        "points": points,
+        "labels": labels,
+        "cash": cash,
+        "debt": debt,
+        "total": total,
+        # Bir önceki satıra göre kasadaki değişim (tablodaki ilk satırın öncesi aralığın dışındadır)
+        "cash_change": [None] + [cash[i] - cash[i - 1] for i in range(1, len(points))],
+        "row_indexes": row_indexes,
+        "lists_only_changes": lists_only_changes,
+        "today": today,
+        "start_date": start_date,
+        "end_date": end_date,
+        "undated_count": undated_count,
+        "undated_before": general_utils.UNDATED_BEFORE,
+        # Grafiğe giden veri: tutarlar metin olarak (Decimal; JS parseFloat ile okur, bkz. CLAUDE.md).
+        "chart": {
+            "labels": labels,
+            "dates": [point.isoformat() for point in points],
+            "start_date": start_date.isoformat(),
+            "currency": {"symbol": sandik.currency_symbol(), "places": sandik.currency_places()},
+            "cash": [str(value) for value in cash],
+            "debt": [str(value) for value in debt],
+            "total": [str(value) for value in total],
+        },
+    }

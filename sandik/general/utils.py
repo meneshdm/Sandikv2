@@ -228,7 +228,7 @@ def parse_history_selection(args):
             "args": {"aralik": history_range, "dilim": history_slice}}
 
 
-def _last_day_of_month(day):
+def last_day_of_month(day):
     return (day.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
 
 
@@ -248,12 +248,12 @@ def history_point_dates(start_date, end_date, history_slice):
     else:
         month_step = {"ay": 1, "3ay": 3, "6ay": 6, "yil": 12}[history_slice]
         points = []
-        month_end = _last_day_of_month(start_date)
+        month_end = last_day_of_month(start_date)
         while month_end <= end_date:
             # Dilimler takvime oturur: 3 aylık dilim mart/haziran/eylül/aralık sonunda biter.
             if month_end.month % month_step == 0:
                 points.append(month_end)
-            month_end = _last_day_of_month(month_end + timedelta(days=1))
+            month_end = last_day_of_month(month_end + timedelta(days=1))
 
     if not points or points[-1] != end_date:
         points.append(end_date)
@@ -335,7 +335,7 @@ def _mile_end_events(member_ids, today, undated_counts=None):
     return events
 
 
-def _values_at(member_events, points):
+def values_at(member_events, points):
     """Her dilim sonundaki birikmiş değer (olaylar ve noktalar artan sırada, tek geçiş)."""
     values = []
     total = Decimal(0)
@@ -453,7 +453,7 @@ def get_mile_end_history(web_user, selection, today=None):
 
     if selection["range"] is None:
         start_date = period_utils.period_to_date(selection["start_period"])
-        end_date = min(_last_day_of_month(period_utils.period_to_date(selection["end_period"])), today)
+        end_date = min(last_day_of_month(period_utils.period_to_date(selection["end_period"])), today)
     else:
         month_count = HISTORY_RANGES[selection["range"]][1]
         if month_count is None:
@@ -468,7 +468,7 @@ def get_mile_end_history(web_user, selection, today=None):
         end_date = today
 
     points = history_point_dates(start_date=start_date, end_date=end_date, history_slice=selection["slice"])
-    values = {member_id: _values_at(events[member_id], points) for member_id in member_ids}
+    values = {member_id: values_at(events[member_id], points) for member_id in member_ids}
 
     groups = []
     for currency in sorted({member.sandik_ref.currency for member in members}):
