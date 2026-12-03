@@ -1312,8 +1312,10 @@ para çıkışı + borç sandığa yazılır.
   "ne zamana lazım" tarihiyle karşılaştırılır. Üye de göndermeden önce aynı hesabı görür (`preview_for_member`,
   veritabanına yazmayan `HypotheticalRequest`).
 - Onay, yöneticinin elle para çıkışı girdiği sayfadaki doğrulamayı (`validate_money_transaction_for_expense`) ve
-  `add_money_transaction`ı kullanır; ayrı bir borç yazma yolu yoktur.
+  `add_money_transaction`ı kullanır; ayrı bir borç yazma yolu yoktur. O para işlemi sonradan silinirse (borç geri
+  alındı) talep yeniden beklemeye döner (`transaction/db.py → delete_money_transaction` içindeki çağrı).
 - Üyeye başka üyelerin adı ve kasadaki tutar gösterilmez; yalnızca sırası, önündeki taleplerin toplamı ve tahmin.
 - Bildirim: yöneticilere site içi bildirim + (ayarlıysa) e-posta; üyeye sonuç bildirimi. E-posta, hatırlatmalarla aynı
   valf/test adresine uyar. Özelliğin duyurusu `borc_talebi` anahtarıyla, `sandik_yoneticileri` kitlesine (bütün
-  sandıkların yöneticileri; açmış olan atlanır). Testler: `tests/test_debt_request.py`.
+  sandıkların yöneticileri; açmış olan atlanır). Testler: `tests/test_debt_request.py` (iş mantığı),
+  `tests/test_debt_request_pages.py` (yetki, CSRF, sayfa uçları).
