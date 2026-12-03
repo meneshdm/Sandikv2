@@ -220,6 +220,13 @@ def initialize_exceptions_handlers(flask_app: Flask) -> Flask:
     return flask_app
 
 
+def initialize_email_queue(flask_app: Flask):
+    """Veritabanındaki e-posta kuyruğu, yanıtlar gönderildikten sonra web işçisinde boşaltılır
+    (`utils/email_queue.py`)."""
+    from sandik.utils import email_queue
+    email_queue.install(flask_app)
+
+
 def create_app() -> Flask:
     flask_app = initialize_flask()
     initialize_database(flask_app)
@@ -228,6 +235,7 @@ def create_app() -> Flask:
     jinja2_integration(flask_app)
     initialize_exceptions_handlers(flask_app)
     register_blueprints(flask_app)
+    initialize_email_queue(flask_app)
     return flask_app
 
 

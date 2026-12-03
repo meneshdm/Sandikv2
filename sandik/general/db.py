@@ -20,7 +20,7 @@ def create_bank_account(created_by, is_primary, **kwargs) -> BankAccount:
 
 
 def create_notification(to_web_user, title, text, url='') -> Notification:
-    """Site bildirimi; alıcı istiyorsa e-postası da isteğin sonunda gönderilir (`utils/notification_email.py`)"""
+    """Site bildirimi; alıcı istiyorsa e-postası da kuyruğa yazılır, yanıttan sonra gider (`utils/notification_email.py`)"""
     from sandik.utils import notification_email  # döngüsel import olmasın diye burada
 
     notification = Notification(web_user_ref=to_web_user, title=title, text=text, url=url)

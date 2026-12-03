@@ -1273,6 +1273,36 @@ class Notification(db.Entity):
     reading_time = Optional(datetime)
 
 
+class EmailQueue(db.Entity):
+    """Gönderilmeyi bekleyen e-posta (bkz. `sandik/utils/email_queue.py`).
+
+    E-posta isteğin içinde SMTP'ye çıkmaz: aynı veritabanı işleminde bu tabloya yazılır (istek geri alınırsa
+    e-posta da kaybolur), yanıt gittikten sonra web işçisi ya da gecelik iş gönderir. Alıcıyla ilişki
+    kurulmaz: kullanıcı silinse de satır gönderilebilir, yedeğe de girmez.
+    """
+    id = PrimaryKey(int, auto=True)
+    to_address = Required(str)
+    subject = Required(str, 1000)
+    html = Required(LongStr)
+    source = Optional(str, 100)
+    status = Required(int, default=1)
+    attempts = Required(int, default=0)
+    creation_time = Required(datetime, default=lambda: datetime.now())
+    next_try_time = Required(datetime, default=lambda: datetime.now())
+    claimed_time = Optional(datetime)
+    sent_time = Optional(datetime)
+    last_error = Optional(str, 1000)
+    composite_index(status, next_try_time)
+
+    class STATUS:
+        PENDING = 1  # sırada (ya da tekrar denenecek)
+        SENDING = 2  # bir süreç aldı, gönderiyor
+        SENT = 3
+        FAILED = 4  # deneme hakkı bitti
+
+        strings = {PENDING: "Sırada", SENDING: "Gönderiliyor", SENT: "Gönderildi", FAILED: "Gönderilemedi"}
+
+
 class PieceOfDebt(db.Entity):
     id = PrimaryKey(int, auto=True)
     logs_set = Set(Log)

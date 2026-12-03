@@ -116,7 +116,8 @@ class EmailBot:
             raise AuthenticationError(str(e), create_log=True)
         except smtplib.SMTPSenderRefused as e:
             SenderRefused(str(e), create_log=True)
-            sleep(60)
+            if trials_remaining > 0:  # tekrar denenmeyecekse beklemenin anlamı yok (web işçisini bekletir)
+                sleep(60)
 
         if trials_remaining > 0:
             return self.send_email(to_addresses=to_addresses, msg=msg, trials_remaining=trials_remaining - 1)
@@ -160,7 +161,8 @@ def send_html_email(bot: EmailBot, to_address: str, subject: str, html: str, tri
     """Tek bir adrese HTML e-posta gönderir. `attachments`: bkz. `EmailBot.create_email_message`.
 
     `trials_remaining`: hata hâlinde kaç kez daha denenecek (`EmailBot.send_email`; gönderen reddederse her
-    denemeden önce 60 sn beklenir). Bir web isteğinin içinden gönderirken küçük tutulmalıdır.
+    yeni denemeden önce 60 sn beklenir). Web işçisi `0` verir (`utils/email_queue.py`): yeniden deneme
+    kuyruğun işidir, işçi beklemez.
     """
     if not isinstance(to_address, str):
         raise ValueError("send_html_email tek bir adres alır; toplu gönderimde her alıcı için "

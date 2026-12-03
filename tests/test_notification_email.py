@@ -1,7 +1,8 @@
 """Site bildirimlerinin e-postayla da gönderilmesi (`sandik/utils/notification_email.py`).
 
 - Tercih varsayılan kapalıdır; açık olana bildirim oluşunca e-posta gider, kapalı olana gitmez.
-- E-posta yanıt gönderildikten sonra (`call_on_close`) gider; geri alınan bildirimin e-postası gitmez.
+- E-posta kuyruğa yazılır, yanıt gönderildikten sonra (`call_on_close`) gider; geri alınan bildirimin e-postası
+  kuyruktan da kalkar.
 - Tercih `/tercihlerim` ve e-postadaki jetonlu sayfadan değiştirilir, diğer tercihlere dokunulmaz.
 """
 import re
@@ -14,7 +15,7 @@ from sandik.auth import db as auth_db
 from sandik.auth import utils as auth_utils
 from sandik.general import db as general_db
 from sandik.utils import notification_email
-from sandik.utils.db_models import Log, Notification, NotificationEmailPreference, WebUser
+from sandik.utils.db_models import EmailQueue, Log, Notification, NotificationEmailPreference, WebUser
 
 from tests import factories
 
@@ -22,15 +23,9 @@ BASE_URL = "https://localhost"
 
 
 @pytest.fixture
-def sent(monkeypatch):
-    """Gönderilen e-postalar; SMTP'ye çıkılmaz"""
-    outbox = []
-    monkeypatch.setenv("SANDIKv2_EMAIL_BOT_EMAIL_ADDRESS", "bot@example.com")
-    monkeypatch.setenv("SANDIKv2_EMAIL_BOT_PASSWORD", "x")
-    monkeypatch.setenv("SANDIKv2_REMINDER_EMAIL_ENABLED", "1")
-    monkeypatch.delenv("SANDIKv2_REMINDER_EMAIL_TEST_ADDRESS", raising=False)
-    monkeypatch.setattr(notification_email, "send_all", lambda items: outbox.extend(items))
-    return outbox
+def sent(smtp):
+    """Gönderilen e-postalar; SMTP'ye çıkılmaz (`conftest.smtp`)"""
+    return smtp.outbox
 
 
 @pytest.fixture
@@ -104,15 +99,19 @@ def test_email_is_sent_to_who_wants_it_after_the_response(app, sent):
     sandik_id, manager_id, other_id, applicant_id = _apply_setup(wanting_email=True)
     response = _apply(app, sandik_id, applicant_id, close=False)
     assert sent == []  # sayfa SMTP'yi beklemez
+
+    with db_session:  # sayfa bittiğinde e-posta kuyrukta bekliyor
+        assert EmailQueue.get().status == EmailQueue.STATUS.PENDING
     response.close()
 
     assert len(sent) == 1
     item = sent[0]
     with db_session:
         manager = WebUser[manager_id]
-        notification = Notification.get(web_user_ref=manager)
-        assert item["id"] == notification.id
         assert item["to_address"] == manager.email_address
+        queued = EmailQueue.get()
+        assert queued.status == EmailQueue.STATUS.SENT and queued.source == notification_email.SOURCE
+    assert item["trials_remaining"] == 0  # web işçisi beklemez, yeniden deneme kuyruğun işi
     assert item["subject"] == "Ayşe Başvuran üyelik başvurusunda bulundu."
     assert "Mahalle Sandığı" in item["html"]
     assert "Merhaba Sandık Yöneticisi" in item["html"]
@@ -137,7 +136,7 @@ def test_nothing_is_sent_when_email_is_off(app, sent, monkeypatch):
 
 
 def test_rolled_back_notification_is_not_emailed(app, sent):
-    """İstek hata verip bildirimi geri aldıysa e-posta da gitmez"""
+    """İstek hata verip bildirimi geri aldıysa e-posta da kuyruktan kalkar"""
     with db_session:
         web_user = factories.make_web_user()
         auth_db.update_notification_email_preference(web_user=web_user, updated_by=web_user, enabled=True)
@@ -146,18 +145,16 @@ def test_rolled_back_notification_is_not_emailed(app, sent):
     with app.test_request_context("/"):
         with db_session:
             general_db.create_notification(to_web_user=WebUser[web_user_id], title="Geri alınacak", text="x")
-            items = list(notification_email.g.get(notification_email._G_KEY))
+            assert EmailQueue.select().count() == 1
             rollback()
-    assert len(items) == 1
-    notification_email.deliver(items)
-    assert sent == []
+    with db_session:
+        assert EmailQueue.select().count() == 0
 
     with app.test_request_context("/"):
         with db_session:
             general_db.create_notification(to_web_user=WebUser[web_user_id], title="Kalacak", text="x")
-            items = list(notification_email.g.get(notification_email._G_KEY))
-    notification_email.deliver(items)
-    assert [i["subject"] for i in sent] == ["Kalacak"]
+    with db_session:
+        assert [e.subject for e in EmailQueue.select()] == ["Kalacak"]
 
 
 def test_notification_outside_request_is_not_emailed(sent):
@@ -166,6 +163,7 @@ def test_notification_outside_request_is_not_emailed(sent):
         auth_db.update_notification_email_preference(web_user=web_user, updated_by=web_user, enabled=True)
         general_db.create_notification(to_web_user=web_user, title="Gece", text="x")
         assert Notification.select().count() == 1
+        assert EmailQueue.select().count() == 0
 
 
 def test_subject_is_one_line(app, sent):
@@ -177,9 +175,10 @@ def test_subject_is_one_line(app, sent):
         with db_session:
             general_db.create_notification(to_web_user=WebUser[web_user_id], title="Ali\r\nBcc: x@y.com geldi",
                                            text="<b>Sandık</b>")
-            item = notification_email.g.get(notification_email._G_KEY)[0]
-    assert item["subject"] == "Ali Bcc: x@y.com geldi"
-    assert "&lt;b&gt;Sandık&lt;/b&gt;" in item["html"]
+    with db_session:
+        item = EmailQueue.get()
+        assert item.subject == "Ali Bcc: x@y.com geldi"
+        assert "&lt;b&gt;Sandık&lt;/b&gt;" in item.html
 
 
 def test_preference_page_saves_and_keeps_other_preferences(app):
@@ -231,33 +230,3 @@ def test_token_page_can_turn_it_off(app):
                         "next_month_enabled": "y", "next_month_day": "25"})
     with db_session:
         assert WebUser[web_user_id].wants_notification_email() is False
-
-
-def test_send_all_uses_one_connection_and_test_address(monkeypatch):
-    calls = []
-
-    class FakeSession:
-        def __enter__(self):
-            return "bot"
-
-        def __exit__(self, *exc):
-            calls.append("kapandı")
-
-    def fake_send(bot, to_address, subject, html, trials_remaining):
-        if to_address == "hata@example.com":
-            raise RuntimeError("SMTP")
-        calls.append((to_address, subject, trials_remaining))
-
-    monkeypatch.setattr(notification_email.email_bot, "email_bot_session", FakeSession)
-    monkeypatch.setattr(notification_email.email_bot, "send_html_email", fake_send)
-    items = [{"id": 1, "to_address": "hata@example.com", "subject": "A", "html": ""},
-             {"id": 2, "to_address": "b@example.com", "subject": "B", "html": ""}]
-
-    monkeypatch.delenv("SANDIKv2_REMINDER_EMAIL_TEST_ADDRESS", raising=False)
-    notification_email.send_all(items)  # birindeki hata diğerini durdurmaz
-    assert calls == [("b@example.com", "B", notification_email.TRIALS_REMAINING), "kapandı"]
-
-    calls.clear()
-    monkeypatch.setenv("SANDIKv2_REMINDER_EMAIL_TEST_ADDRESS", "test@example.com")
-    notification_email.send_all(items[1:])
-    assert calls == [("test@example.com", "[TEST] B", notification_email.TRIALS_REMAINING), "kapandı"]

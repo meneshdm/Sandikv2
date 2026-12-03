@@ -375,6 +375,7 @@ betiktir. Betik her gece çalıştığı için "hangi işin sırası geldi" kara
 | Yönetici ön hatırlatması — yarın kime gidecek | isteyen yöneticiye, üyelerin gününden bir gün önce | `manager_reminder.run_manager_reminder` |
 | Yeni özellik duyuruları | son günü geçmemiş her duyuru, hedef kişi başına bir kez | `announcement.run_announcements` |
 | Sandık yedeği (Excel + SQL) | isteyen yöneticiye, seçtiği sıklıkta (her gün / her ay) | `sandik_backup_email.run_sandik_backup_email` |
+| E-posta kuyruğunda kalanlar + eski satırların silinmesi | her çalıştırmada (asıl işi web işçisi yapar) | `clock.run_email_queue` |
 
 **Tek bir hatırlatma vardır, kişi ayda iki gününü seçer** (`ReminderPreference`; tercih sayfasında
 "1. hatırlatma", "2. hatırlatma"). İkisi de açılıp kapatılabilir; tercihi olmayan kullanıcı varsayılanları
@@ -508,6 +509,40 @@ hiçbir yerde** `os.getenv` ile okunmaz.
   gider. Bağlantı **ilk gönderimde** açılır — betik her gece çalışıp çoğu gece hiç mail göndermez.
 - Bir alıcıdaki hata döngüyü kesmez: kayda yazılıp sıradakine geçilir, sonuçta kaç tanesinin
   gönderilemediği raporlanır.
+- `send_email` gönderen reddettiğinde (`SMTPSenderRefused`) 60 sn bekleyip yeniden dener; **deneme hakkı kalmadıysa
+  beklemez** (`trials_remaining=0`, web işçisi bekletilmesin).
+
+### E-posta kuyruğu (`sandik/utils/email_queue.py`, `EmailQueue`)
+
+Kullanıcı istedi (2026-12): bir isteğin içinde oluşan e-posta istekte SMTP'ye çıkmasın, **veritabanındaki bir
+kuyruğa** yazılsın; kuyruğu ayrı bir görev değil **web işçisi** boşaltsın. Bir istekten e-posta gönderen yeni kod
+(site bildirimleri, ileride borç talebi ...) doğrudan `email_bot`u değil `email_queue.enqueue(to_address, subject,
+html, source)`ı çağırır. Gecelik işin kendi e-postaları (hatırlatma, duyuru, sandık yedeği; yedek ekli) kuyruğa
+girmez, betik zaten istek dışında çalışır.
+
+- **Yazma isteğin veritabanı işlemindedir**: istek hata verip geri alınırsa e-posta da kuyruktan kalkar. HTML o anda
+  basılır (şablon, mutlak adres, tercih jetonu uygulama bağlamı ister); konu tek satıra indirilir.
+- **Boşaltma yanıt tarayıcıya gittikten sonradır** (`response.call_on_close`, `drain_safely`): Pony `db_session`'ı
+  o sırada kapanmış, satır yazılmıştır. PythonAnywhere'de thread yoktur, istekten uzun yaşayan alt süreç öldürülür;
+  gönderim aynı işçide olur ve o sürede işçi başka istek almaz. Bu yüzden bir boşaltma en fazla `WEB_MAX_ITEMS` (5)
+  e-posta ve `WEB_TIME_BUDGET_SECONDS` (20 sn) sürer, tek SMTP bağlantısı açılır (yalnızca gönderilecek varsa) ve
+  hata olunca beklenmez: yeniden deneme kuyruğun işidir.
+- **Yeniden deneme**: gönderilemeyen satır `RETRY_DELAYS` (1 dk, 5 dk, 30 dk, 2 sa, 6 sa, 24 sa) sonra yeniden
+  denenir, `MAX_ATTEMPTS` (7) denemeden sonra "gönderilemedi" (`FAILED`) olur; her hata sunucu hata günlüğüne
+  `[HATA] E-posta gönderilemedi ...` diye yazılır, satırda `last_error` durur. Sunucuya bağlanılamazsa boşaltma durur
+  (sıradakilerin hakkı yanmaz).
+- **Sırası gelen satıra e-posta eklemeyen istekler de bakar** (`install`, `app.py → initialize_email_queue`): HTML
+  yanıtlarında süreç başına en fazla dakikada bir (`CHECK_INTERVAL_SECONDS`) yanıttan sonra boşaltma çalışır; boşsa
+  tek bir sorgudur. Gecelik iş (`clock.py`, ayrıca `--kuyruk`) kalanları gönderir, gönderilenleri 7, gönderilemeyenleri
+  30 gün sonra siler (`cleanup`; satırlarda ad ve adres var).
+- **İki işçi aynı satırı almaz**: satır önce `SENDING` olarak işaretlenip kaydedilir (Pony iyimser denetimi; kaybeden
+  sıradakine geçer). Gönderirken öldürülen işçinin satırı `STALE_SENDING` (10 dk) sonra yeniden sıraya girer: e-posta
+  iki kez gidebilir ama kaybolmaz.
+- Kapatma valfi ve test adresi hatırlatmalarla ortaktır (`SANDIKv2_REMINDER_EMAIL_*`): valf kapalıyken ya da e-posta
+  ayarı yokken kuyruğa yazılmaz ve kuyruk boşaltılmaz; test adresi **gönderim anında** uygulanır.
+- Tablo alıcıyla ilişki kurmaz (kullanıcı silinse de gider) ve uygulamanın JSON yedeğine girmez. Yeni tablodur, şema
+  taşıması gerekmedi.
+- Testler `tests/test_email_queue.py`; `tests/conftest.py → smtp` fikstürü SMTP'ye çıkmadan gönderilenleri toplar.
 
 ### Site bildirimlerinin e-postası (`sandik/utils/notification_email.py`)
 
@@ -520,14 +555,11 @@ açıktır), `/tercihlerim` ve jetonlu `/tercih/<token>` sayfasındaki "Site bil
 - **Hemen gider, her bildirim ayrı e-postadır** (kullanıcı günlük özet yerine bunu seçti). `create_notification`
   bildirimi oluşturunca `notification_email.queue()` çağırır: alıcı etkin ve istiyorsa e-posta **o anda** basılır
   (`email/notification.html`; adresler `seo.absolute_url` ile asıl adrese göre mutlaktır, altında tercih bağlantısı)
-  ve `g`ye düz sözlük olarak konur. **Gönderim yanıt tarayıcıya gittikten sonra** `response.call_on_close` ile
-  yapılır: sayfa SMTP'yi beklemez. Bu yüzden yeni bir bildirim için ek bir şey yazmak gerekmez.
-- Thread olmadığı için gönderim aynı işçi süreçte olur; o sürede işçi başka istek almaz. Hata hâlinde yalnızca bir kez
-  daha denenir (`TRIALS_REMAINING`, `email_bot.send_html_email(trials_remaining=...)`); hatalar sunucu hata günlüğüne
-  `[HATA] Bildirim e-postası ...` diye yazılır, kullanıcıya bir şey gösterilmez.
-- **Geri alınan bildirimin e-postası gitmez**: `call_on_close` Pony `db_session`'ı kapandıktan (kayıt yazıldıktan)
-  sonra çalışır ve göndermeden önce bildirimin (aynı kimlik, kişi, başlıkla) veritabanında durduğuna bakar
-  (`rollback_and_reload`, işlem sonu hatası).
+  ve **e-posta kuyruğuna** yazılır (bkz. "E-posta kuyruğu"; `source="bildirim"`). Gönderim yanıt tarayıcıya gittikten
+  sonradır, sayfa SMTP'yi beklemez. Yeni bir bildirim için ek bir şey yazmak gerekmez.
+- **Geri alınan bildirimin e-postası gitmez**: kuyruk satırı bildirimle aynı veritabanı işleminde yazılır
+  (`rollback_and_reload`, işlem sonu hatası ikisini birlikte geri alır). İlk sürüm e-postayı `g`de tutup yanıttan
+  sonra doğrudan gönderiyordu; kullanıcı istedi (2026-12), kuyruğa alındı.
 - İstek dışında (gecelik iş, betik) oluşan bildirim e-postayla gitmez. E-posta ayarı (`SANDIKv2_EMAIL_BOT_*`) yoksa
   hiçbir şey yapılmaz; kapatma valfi ve test adresi hatırlatmalarla ortaktır (`SANDIKv2_REMINDER_EMAIL_*`).
 - Konu bildirimin başlığıdır, tek satıra indirilir (adlarda satır sonu olabilir). Testler

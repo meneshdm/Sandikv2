@@ -5,50 +5,30 @@ Kullanıcı istedi: siteye düşen bildirimler (`general/db.py` → `create_noti
 bağı isteği, sandığa katılan üye, yeni hisse ...) isteyene e-postayla da gelsin. Tercih kişiye aittir ve
 **varsayılan kapalıdır** (`NotificationEmailPreference`, `/tercihlerim` → "Site bildirimleri").
 
-Akış:
-
-1. `queue(notification)` bildirim oluşturulurken çağrılır. Alıcı istiyorsa e-posta **o anda** basılır (şablon,
-   mutlak adresler ve tercih bağlantısı uygulama bağlamı ister) ve `g`deki listeye düz bir sözlük olarak
-   eklenir; entity taşınmaz.
-2. İsteğin yanıtı tarayıcıya gönderildikten **sonra** (`response.call_on_close`) e-postalar gönderilir: sayfa
-   SMTP'yi beklemez. PythonAnywhere web uygulamasında thread olmadığı için yer burasıdır; aynı işçi süreç
-   gönderim bitene kadar başka istek almaz, bu yüzden deneme sayısı düşük tutulur (`TRIALS_REMAINING`).
-3. Göndermeden önce bildirimin veritabanında hâlâ durduğuna bakılır: istek hata verip geri alındıysa
-   (`rollback_and_reload`, işlem sonu hatası) bildirim yoktur ve e-posta da gitmez. `call_on_close` istek
-   bittikten (Pony `db_session`'ı kapandıktan, yani kayıt yazıldıktan) sonra çalışır.
+Akış: `queue(notification)` bildirim oluşturulurken çağrılır. Alıcı istiyorsa e-posta **o anda** basılır (şablon,
+mutlak adresler ve tercih bağlantısı uygulama bağlamı ister) ve veritabanındaki e-posta kuyruğuna yazılır
+(`utils/email_queue.py`). Kuyruk yanıt tarayıcıya gittikten sonra web işçisi tarafından boşaltılır: sayfa
+SMTP'yi beklemez. Satır bildirimle aynı veritabanı işleminde yazıldığı için istek hata verip geri alınırsa
+(`rollback_and_reload`, işlem sonu hatası) e-posta da kuyruktan kalkar.
 
 Kapatma valfi ve test adresi ödeme hatırlatmalarıyla ortaktır (`SANDIKv2_REMINDER_EMAIL_ENABLED`,
 `SANDIKv2_REMINDER_EMAIL_TEST_ADDRESS`); e-posta ayarı (`SANDIKv2_EMAIL_BOT_*`) yoksa hiçbir şey yapılmaz.
 İstek dışında (gecelik iş, betikler) oluşturulan bildirim e-postayla gönderilmez.
 """
-import sys
-import traceback
-from functools import partial
+from flask import has_request_context, render_template, url_for
 
-from flask import after_this_request, g, has_request_context, render_template, url_for
-from pony.orm import db_session, flush, select
-
-from sandik.bot import email_bot
-from sandik.utils import reminder, seo
-from sandik.utils.db_models import Notification
+from sandik.utils import email_queue, seo
 
 TEMPLATE = "email/notification.html"
-# Gönderim bir web işçisinin içinde olur: hata hâlinde yalnızca bir kez daha denenir.
-TRIALS_REMAINING = 1
-_G_KEY = "_notification_emails"
+SOURCE = "bildirim"
 
 
 def is_enabled() -> bool:
-    return email_bot.is_configured() and reminder.is_enabled()
-
-
-def _one_line(text) -> str:
-    """E-posta konusu tek satır olmalı (kullanıcı adında satır sonu olabilir)"""
-    return " ".join(str(text or "").split())
+    return email_queue.is_enabled()
 
 
 def build_email(notification) -> dict:
-    """Bildirimin e-postası; entity içermeyen düz sözlük (`id`, `web_user_id`, `title` gönderimde denetlenir)"""
+    """Bildirimin e-postası: `to_address`, `subject`, `html`"""
     from sandik.auth import utils as auth_utils  # döngüsel import: auth.utils -> general.db -> burası
 
     web_user = notification.web_user_ref
@@ -61,66 +41,17 @@ def build_email(notification) -> dict:
                                                    token=auth_utils.create_reminder_preference_token(web_user))),
     }
     return {
-        "id": notification.id,
-        "web_user_id": web_user.id,
-        "title": notification.title,
         "to_address": web_user.email_address,
-        "subject": _one_line(notification.title),
+        "subject": notification.title,  # kuyruk tek satıra indirir
         "html": render_template(TEMPLATE, data=data),
     }
 
 
 def queue(notification):
-    """Alıcı istiyorsa bildirimin e-postasını isteğin sonunda gönderilmek üzere sıraya koyar"""
+    """Alıcı istiyorsa bildirimin e-postasını kuyruğa yazar (gönderim yanıt gittikten sonra)"""
     web_user = notification.web_user_ref
     if not has_request_context() or web_user is None:
-        return
+        return None
     if not web_user.is_active or not web_user.wants_notification_email() or not is_enabled():
-        return
-
-    flush()  # kimlik (id) gönderimde bildirimin hâlâ durduğunu denetlemek için gerekir
-    items = g.get(_G_KEY)
-    if items is None:
-        items = []
-        setattr(g, _G_KEY, items)
-
-        @after_this_request
-        def _send_after_response(response):
-            response.call_on_close(partial(deliver, items))
-            return response
-
-    items.append(build_email(notification))
-
-
-def _still_exists(items):
-    """Veritabanında (aynı kişi ve başlıkla) duran bildirimlerin e-postaları"""
-    ids = [item["id"] for item in items]
-    with db_session:
-        rows = set(select((n.id, n.web_user_ref.id, n.title) for n in Notification if n.id in ids)[:])
-    return [item for item in items if (item["id"], item["web_user_id"], item["title"]) in rows]
-
-
-def send_all(items):
-    """Tek SMTP bağlantısıyla gönderir; bir alıcıdaki hata diğerlerini durdurmaz"""
-    test_address = reminder.get_test_address()
-    with email_bot.email_bot_session() as bot:
-        for item in items:
-            to_address = test_address or item["to_address"]
-            subject = f"[TEST] {item['subject']}" if test_address else item["subject"]
-            try:
-                email_bot.send_html_email(bot=bot, to_address=to_address, subject=subject, html=item["html"],
-                                          trials_remaining=TRIALS_REMAINING)
-            except Exception as e:
-                print(f"[HATA] Bildirim e-postası gönderilemedi (bildirim {item['id']}): "
-                      f"{type(e).__name__}: {e}", file=sys.stderr)
-
-
-def deliver(items):
-    """Yanıt gönderildikten sonra çalışır; hiçbir hata dışarı çıkmaz (yanıt zaten gitti)"""
-    try:
-        items = _still_exists(items)
-        if items:
-            send_all(items)
-    except Exception:
-        print("[HATA] Bildirim e-postaları gönderilemedi", file=sys.stderr)
-        traceback.print_exc()
+        return None
+    return email_queue.enqueue(source=SOURCE, **build_email(notification))
