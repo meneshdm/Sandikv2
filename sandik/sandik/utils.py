@@ -407,6 +407,7 @@ def remove_share_from_member(share: Share, removed_by, refunded_money_transactio
 
 
 RULE_NUMBER_PATTERN = re.compile(r"\d+(?:\.\d+)?")
+RULE_VARIABLE_PATTERN = re.compile(r"\{([^{}]*)\}")
 
 
 def rule_formula_validator(formula_string, variables, operators, formula_type):
@@ -464,6 +465,25 @@ def rule_formula_validator(formula_string, variables, operators, formula_type):
                                      "değişken olmalıdır.")
 
 
+def check_rule_variables_for_type(type, formulas):
+    """Kural türünde değeri olmayan değişken kullanılmışsa `InvalidRuleFormula` atar.
+
+    Örneğin `{uyelik_ay}` yalnızca borç limiti kuralında bilinir; taksit kuralına yazılsaydı kural kaydedilir ama
+    ilk borçta hata verirdi. Hangi türde hangi değişkenin olduğu `SandikRule.variables_of_type`dadır.
+    """
+    allowed = SandikRule.variables_of_type(type)
+    for formula in formulas:
+        for variable in RULE_VARIABLE_PATTERN.findall(formula or ""):
+            if variable not in allowed:
+                type_name = SandikRule.TYPE.strings.get(int(type), "Bu kural")
+                if allowed:
+                    usable = ", ".join(f"{{{v}}} ({SandikRule.FORMULA_VARIABLE.strings[v]})" for v in allowed)
+                    usable = f" Bu kuralda kullanılabilecek değişkenler: {usable}."
+                else:
+                    usable = " Bu kuralda değişken kullanılamaz, yalnızca sayı yazılır."
+                raise InvalidRuleFormula(f"{{{variable}}} \"{type_name}\" kuralında kullanılamaz.{usable}")
+
+
 def add_sandik_rule_to_sandik(condition_formula, value_formula, type, sandik, **kwargs):
     try:
         comp_ops = list(SandikRule.COMPARISON_OPERATOR.strings.keys())
@@ -474,6 +494,7 @@ def add_sandik_rule_to_sandik(condition_formula, value_formula, type, sandik, **
                                operators=comp_ops + arith_ops, formula_type=SandikRule.FORMULA_TYPE.VALUE)
     except InvalidRuleVariable as e:
         raise InvalidRuleVariable(f"Sandık kuralı geçersiz değişken veya geçersiz karakter içeriyor: {e}")
+    check_rule_variables_for_type(type=type, formulas=(condition_formula, value_formula))
 
     order = db.get_last_rule_order(sandik=sandik, type=type) + 1
     return db.create_sandik_rule(condition_formula=condition_formula, value_formula=value_formula, type=type,
