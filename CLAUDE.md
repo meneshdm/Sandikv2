@@ -72,7 +72,9 @@ Kilit kavramlar:
   ayrı anahtar **yoktur**: `0` = istemiyorum, `1`-`28` = ayın o günü. Anahtarı olmayan kullanıcı
   varsayılanları (1 ve 25) kullanır, yani mevcut ve yeni kullanıcılar baştan mail alır.
   Yazma yalnızca `auth/db.py` → `update_reminder_preference` üzerinden yapılır; o da
-  `update_member_preferences` gibi Json'daki diğer anahtarlara dokunmaz.
+  `update_member_preferences` gibi Json'daki diğer anahtarlara dokunmaz. Aynı Json'da yönetici ön hatırlatması
+  (`ManagerReminderPreference`) ve "site bildirimleri e-postayla da gelsin" (`NotificationEmailPreference`, varsayılan
+  kapalı; bkz. "Site bildirimlerinin e-postası") de durur.
 - **`Member.preferences`**: kişinin **o sandıktaki üyeliğine** ait tercihler; aynı kalıpta bir Json
   sütunu. `WebUser.preferences` ile karıştırılmamalı, ikisinin sayfaları da ayrıdır — bkz.
   "Üye tercihleri".
@@ -506,6 +508,30 @@ hiçbir yerde** `os.getenv` ile okunmaz.
   gider. Bağlantı **ilk gönderimde** açılır — betik her gece çalışıp çoğu gece hiç mail göndermez.
 - Bir alıcıdaki hata döngüyü kesmez: kayda yazılıp sıradakine geçilir, sonuçta kaç tanesinin
   gönderilemediği raporlanır.
+
+### Site bildirimlerinin e-postası (`sandik/utils/notification_email.py`)
+
+Kullanıcı istedi (2026-12): site bildirimleri (`general/db.py` → `create_notification`: üyelik başvurusu, güven bağı
+isteği, sandığa katılan üye, yeni hisse, siteye üye olan ...) isteyene e-postayla da gelsin. **Tercih varsayılan
+kapalıdır**: `WebUser.preferences["notification_email"]` (`NotificationEmailPreference`, entity değil; yalnızca `True`
+açıktır), `/tercihlerim` ve jetonlu `/tercih/<token>` sayfasındaki "Site bildirimleri" kartı
+(`auth/db.py → update_notification_email_preference`, `Log` yazar).
+
+- **Hemen gider, her bildirim ayrı e-postadır** (kullanıcı günlük özet yerine bunu seçti). `create_notification`
+  bildirimi oluşturunca `notification_email.queue()` çağırır: alıcı etkin ve istiyorsa e-posta **o anda** basılır
+  (`email/notification.html`; adresler `seo.absolute_url` ile asıl adrese göre mutlaktır, altında tercih bağlantısı)
+  ve `g`ye düz sözlük olarak konur. **Gönderim yanıt tarayıcıya gittikten sonra** `response.call_on_close` ile
+  yapılır: sayfa SMTP'yi beklemez. Bu yüzden yeni bir bildirim için ek bir şey yazmak gerekmez.
+- Thread olmadığı için gönderim aynı işçi süreçte olur; o sürede işçi başka istek almaz. Hata hâlinde yalnızca bir kez
+  daha denenir (`TRIALS_REMAINING`, `email_bot.send_html_email(trials_remaining=...)`); hatalar sunucu hata günlüğüne
+  `[HATA] Bildirim e-postası ...` diye yazılır, kullanıcıya bir şey gösterilmez.
+- **Geri alınan bildirimin e-postası gitmez**: `call_on_close` Pony `db_session`'ı kapandıktan (kayıt yazıldıktan)
+  sonra çalışır ve göndermeden önce bildirimin (aynı kimlik, kişi, başlıkla) veritabanında durduğuna bakar
+  (`rollback_and_reload`, işlem sonu hatası).
+- İstek dışında (gecelik iş, betik) oluşan bildirim e-postayla gitmez. E-posta ayarı (`SANDIKv2_EMAIL_BOT_*`) yoksa
+  hiçbir şey yapılmaz; kapatma valfi ve test adresi hatırlatmalarla ortaktır (`SANDIKv2_REMINDER_EMAIL_*`).
+- Konu bildirimin başlığıdır, tek satıra indirilir (adlarda satır sonu olabilir). Testler
+  `tests/test_notification_email.py` (test istemcisi yanıtı kendiliğinden kapatmaz, `response.close()` çağrılır).
 
 ### Kullanıcı tercihi (`/tercihlerim`, `/tercih/<token>`)
 

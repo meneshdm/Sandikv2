@@ -182,7 +182,7 @@ def update_profile_page():
 
 
 def _reminder_preference_page_base(web_user, title, template):
-    """Hatırlatma tercihi formunun ortak gövdesi.
+    """E-posta tercihleri formunun (ödeme hatırlatma günleri, site bildirimleri, yönetici ön hatırlatması) ortak gövdesi.
 
     İki giriş noktası paylaşır: giriş yapmış kullanıcı (`/tercihlerim`) ve e-postadaki
     jetonlu bağlantı (`/tercih/<token>`). Fark yalnızca kullanıcıya nasıl ulaşıldığı ve
@@ -207,13 +207,17 @@ def _reminder_preference_page_base(web_user, title, template):
             db.update_sandik_backup_preference(web_user=web_user, updated_by=web_user,
                                                frequencies=form.backup_frequencies_from(request.form))
             form.set_backup_sandiks(admin_sandiks, web_user.get_sandik_backup_frequencies())
-        flash("E-posta hatırlatma tercihleriniz kaydedildi", "success")
+        db.update_notification_email_preference(web_user=web_user, updated_by=web_user,
+                                                enabled=form.notification_email_enabled.data)
+        flash("E-posta tercihleriniz kaydedildi", "success")
         form.fill_from_days(month_start_day=month_start_day, next_month_day=next_month_day)
         form.manager_sandik_ids.data = web_user.get_manager_reminder_sandik_ids()
+        form.notification_email_enabled.data = web_user.wants_notification_email()
     elif not form.is_submitted():
         month_start_day, next_month_day = web_user.get_reminder_days()
         form.fill_from_days(month_start_day=month_start_day, next_month_day=next_month_day)
         form.manager_sandik_ids.data = web_user.get_manager_reminder_sandik_ids()
+        form.notification_email_enabled.data = web_user.wants_notification_email()
 
     return render_template(template, page_info=FormPI(title=title, form=form))
 
@@ -231,7 +235,7 @@ def _reminder_preference_page_base(web_user, title, template):
 @auth_page_bp.route("/tercihlerim", methods=["GET", "POST"])
 @login_required
 def reminder_preference_page():
-    return _reminder_preference_page_base(web_user=current_user, title="E-posta hatırlatma tercihlerim",
+    return _reminder_preference_page_base(web_user=current_user, title="E-posta tercihlerim",
                                           template="auth/reminder_preference_page.html")
 
 
@@ -243,9 +247,9 @@ def reminder_preference_by_token_page(token):
         web_user = utils.get_web_user_from_reminder_preference_token(token=token)
     except AuthException as e:
         flash(f"{e}", "danger")
-        return render_template(template, page_info=FormPI(title="E-posta hatırlatma tercihi", form=None))
+        return render_template(template, page_info=FormPI(title="E-posta tercihleri", form=None))
 
-    return _reminder_preference_page_base(web_user=web_user, title="E-posta hatırlatma tercihi",
+    return _reminder_preference_page_base(web_user=web_user, title="E-posta tercihleri",
                                           template=template)
 
 

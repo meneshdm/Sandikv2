@@ -156,14 +156,18 @@ def email_bot_session():
         bot.disconnect_server()
 
 
-def send_html_email(bot: EmailBot, to_address: str, subject: str, html: str, attachments=None):
-    """Tek bir adrese HTML e-posta gönderir. `attachments`: bkz. `EmailBot.create_email_message`."""
+def send_html_email(bot: EmailBot, to_address: str, subject: str, html: str, trials_remaining=5, attachments=None):
+    """Tek bir adrese HTML e-posta gönderir. `attachments`: bkz. `EmailBot.create_email_message`.
+
+    `trials_remaining`: hata hâlinde kaç kez daha denenecek (`EmailBot.send_email`; gönderen reddederse her
+    denemeden önce 60 sn beklenir). Bir web isteğinin içinden gönderirken küçük tutulmalıdır.
+    """
     if not isinstance(to_address, str):
         raise ValueError("send_html_email tek bir adres alır; toplu gönderimde her alıcı için "
                          "ayrı çağrılmalıdır (adreslerin birbirine görünmemesi için)")
     msg = bot.create_email_message(to_addresses=to_address, subject=subject, message=html,
                                    message_type="html", attachments=attachments)
-    return bot.send_email(to_addresses=to_address, msg=msg)
+    return bot.send_email(to_addresses=to_address, msg=msg, trials_remaining=trials_remaining)
 
 
 def send_single_html_email(to_address: str, subject: str, html: str):

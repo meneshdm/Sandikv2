@@ -512,6 +512,10 @@ class WebUser(db.Entity, UserMixin):
             return []
         return [v for v in value if isinstance(v, int) and not isinstance(v, bool)]
 
+    def wants_notification_email(self):
+        """Site bildirimleri e-postayla da gelsin mi? (bkz. `NotificationEmailPreference`; varsayılan kapalı)"""
+        return (self.preferences or {}).get(NotificationEmailPreference.KEY) is True
+
     def get_managed_sandiks(self):
         """İşlem girme yetkisi olduğu (yönetici ya da yazma yetkili) etkin sandıklar, türkçe sıralı.
 
@@ -631,6 +635,16 @@ class SandikBackupPreference:
         if frequency == cls.MONTHLY:
             return not last_sent or last_sent[:7] != today.isoformat()[:7]
         return False
+
+
+class NotificationEmailPreference:
+    """**Entity değildir**: `WebUser.preferences` Json'undaki "site bildirimleri e-postayla da gelsin" anahtarı.
+
+    Açıksa siteye düşen her bildirim (`general/db.py` → `create_notification`) kişiye ayrıca e-postayla
+    gönderilir (bkz. `sandik/utils/notification_email.py`). **Varsayılan kapalıdır** (anahtar yok = kapalı);
+    yalnızca `True` açık sayılır, elle bozulmuş bir değer kapalıdır.
+    """
+    KEY = "notification_email"
 
 
 class Log(db.Entity):
