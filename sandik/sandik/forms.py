@@ -10,7 +10,9 @@ from sandik.sandik.exceptions import InvalidRuleVariable, InvalidRuleCharacter, 
     InvalidRuleFormula, \
     NoValidRuleFound
 from sandik.utils import money, sandik_preferences
-from sandik.utils.db_models import RemainingMoneyPreference, Sandik, SmsPackage, SandikRule
+from flask_wtf import FlaskForm
+
+from sandik.utils.db_models import RemainingMoneyPreference, Sandik, SmsPackage, SandikRule, SandikBackupPreference
 from sandik.utils.forms import CustomFlaskForm, apply_currency_to_amount_field, input_required_validator, \
     max_length_validator
 
@@ -495,3 +497,10 @@ class SandikRuleForm(CustomFlaskForm):
 ########################################################################################################################
 ########################################################################################################################
 """
+
+
+class SandikBackupForm(FlaskForm):
+    """Sandık yedeği sayfasındaki "e-postayla gelsin" seçimi (yalnızca bu sandık, giriş yapan kişi için)."""
+    frequency = SelectField("Yedek e-postası", choices=list(SandikBackupPreference.strings.items()),
+                            default=SandikBackupPreference.OFF)
+    submit = SubmitField("Kaydet")

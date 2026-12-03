@@ -87,7 +87,7 @@ Kilit kavramlar:
 | `sandik` | `/sandik/` | Sandık, üye, hisse, güven bağı, kurallar |
 | `transaction` | `/sandik/<id>/` | Para giriş/çıkışı, aidat, borç, taksit |
 | `website_transaction` | `/websitesi-masraflari/` | Sitenin kendi gider kaydı |
-| `backup` | `/yedek/` | Veritabanının JSON olarak dışa/içe aktarımı |
+| `backup` | `/yedek/` | Veritabanının JSON olarak dışa/içe aktarımı; `sandik_backup.py`: tek sandığın Excel/SQL yedeği (bkz. "Sandık yedeği") |
 | `bot` | — | E-posta (`email_bot.py`), SMS (NetGSM), Kuveyt Türk API |
 | `bugfixs` | — | Tek seferlik veri düzeltme scriptleri (`.env`'i, yani **gerçek veritabanını** kullanır) |
 | `blueprint_template` | — | Yeni modül açarken kopyalanacak iskelet |
@@ -313,6 +313,39 @@ ve geçmişini buradan okur (kullanıcı istedi: sandık borcu diğer borçları
   (iç içe Pony `db_session`'ında çalışır).
 - "Borç geçmişim" sayfasının altında bu sayfaya bir bağlantı vardır.
 
+## Sandık yedeği (`/sandik/<id>/yedek`)
+
+Kullanıcı istedi: gecelik site yedeğinin yanında her sandığın yöneticisine yalnızca o sandığa ait bir yedek; asıl önemli
+olan Excel gibi okunabilir bir yedek, yanında SQL. Yalnızca isteyene, sıklığı yönetici seçer (her gün / her ay).
+
+- **Yalnızca sandıkta yönetici yetkisi** (`SandikAuthorityType.is_admin`) olanlar (kullanıcı istedi; yazma/okuma yetkisi
+  yetmez): `WebUser.get_admin_sandiks()`. Sayfa ve indirme uçları `sandik_authorization_required(permission="admin")`;
+  sol menüde "Sandık yedeği" yalnızca onlara görünür. Site yöneticisi sayfayı açar ama e-posta tercihi koyamaz.
+- **Dosyalar** `sandik/backup/sandik_backup.py`: `build_xlsx` (openpyxl; sayfalar: Özet, Üyeler, Hisseler, Para
+  hareketleri, Aidatlar, Borçlar, Taksitler, Ödeme dağılımı, Kurallar, Yetkililer, Banka hesapları, güven bağlıda ayrıca
+  Güven bağları ve Borç payları) ve `build_sql` (bellekte SQLite kurulup `iterdump()`; tablo/sütun adları MySQL'deki gibi
+  küçük harf, çoka çok yetki tablosu `sandikauthoritytype_webuser`). Tutarlar sayı hücresidir, biçimi `#,##0.00 "₺"`
+  (birimin sembolü). Üyeler sayfasındaki toplamlar `get_members_financial_summary`ten gelir, yani sitedekiyle aynıdır.
+  Satır başına sorgu atılmaz (`prefetch`; borç/iade ile tahsilat bağı sözlükle kurulur). Yazdırma ayarı: yatay, tek
+  sayfa genişliği.
+- **Kişisel veri**: üyelerin telefonu, e-postası ve birincil IBAN'ı girer (kullanıcı istedi: yönetici bunları "Üye özeti"
+  sayfasında zaten görüyor). Kullanıcı tablosundan parola özeti, TC, tercihler girmez; seyir defteri (Log) hiç girmez.
+- **Tercih** `WebUser.preferences["sandik_backup"]` = `{"<sandık>": "daily"|"monthly"}`, son gönderim
+  `["sandik_backup_sent"]` = `{"<sandık>": "YYYY-MM-DD"}` (`SandikBackupPreference`, entity değil). Varsayılan kapalı.
+  Yazma `auth/db.py → update_sandik_backup_preference` (yönetici yetkisi olmayan sandık atılır) ve
+  `mark_sandik_backup_sent`. Arayüz: sandıktaki yedek sayfası, `/tercihlerim` ve `/tercih/<token>`daki "Sandık yedeği"
+  kartı (sandık başına seçim kutusu, `backup_frequency-<id>`; alan sayısı kişiye göre değiştiği için WTForms alanı değil).
+- **Gönderim** `sandik/utils/sandik_backup_email.py`, gecelik akışın son adımı. Mükerrer engeli son gönderim günüdür
+  (`SandikBackupPreference.is_due`): günlükte o gün, aylıkta o ay gönderildiyse gönderilmez; yani aylık yedek ayın ilk
+  gecesi gider, tercih ay ortasında açılırsa ilki ertesi gece gelir, kaçan gece sonraki gece telafi edilir (hatırlatmadan
+  farklı olarak burada kayıt tutulur). Kişi başına tek e-posta, sırası gelen bütün sandıkların dosyaları ekte; dosyalar
+  sandık başına bir kez üretilir. Ekler `email_bot.send_html_email(..., attachments=[(ad, bayt, MIME)])`. Kapatma valfi
+  ve test adresi hatırlatmalarla ortak; test adresine gönderim işaretlenmez. Şablon `email/sandik_backup.html`.
+- Elle: `clock.py --yedek [--kuru] [--html=x.html]`.
+- Duyurusu `announcement.py` → `sandik_yedegi` (kitle `isleyen_sandik_baskanlari`: işleyen sandıklarda yönetici yetkisi
+  olanlar; özelliği açmış olana da gider, kullanıcı istedi; son gün 2027-01-31).
+- Testler `tests/test_sandik_backup.py`.
+
 ## Parola sıfırlama (`/parola-sifirla`, `/parola-sifirla/<jeton>`)
 
 Kurallar, metinler ve jeton `sandik/auth/password_reset.py`dedir; bu dosya myilmaz_tr deposundaki apartman,
@@ -339,6 +372,7 @@ betiktir. Betik her gece çalıştığı için "hangi işin sırası geldi" kara
 | Ödeme hatırlatması — geçmiş + bu ayın ödenmemiş ödemeleri | kişinin seçtiği iki gün (varsayılan **1** ve **25**) | `reminder.run_payment_reminder` |
 | Yönetici ön hatırlatması — yarın kime gidecek | isteyen yöneticiye, üyelerin gününden bir gün önce | `manager_reminder.run_manager_reminder` |
 | Yeni özellik duyuruları | son günü geçmemiş her duyuru, hedef kişi başına bir kez | `announcement.run_announcements` |
+| Sandık yedeği (Excel + SQL) | isteyen yöneticiye, seçtiği sıklıkta (her gün / her ay) | `sandik_backup_email.run_sandik_backup_email` |
 
 **Tek bir hatırlatma vardır, kişi ayda iki gününü seçer** (`ReminderPreference`; tercih sayfasında
 "1. hatırlatma", "2. hatırlatma"). İkisi de açılıp kapatılabilir; tercihi olmayan kullanıcı varsayılanları
@@ -413,7 +447,7 @@ istenmiyor. Altyapı geneldir, **duyuru veridir**:
   kadar hedefe yeni giren de alır. Son gün geçince duyuru hiçbir şey yapmaz; **temizlik**: `ANNOUNCEMENTS`taki
   satır ve şablonu silinir (kişilerdeki işaretler zararsız kalır).
 - **Hedef kitleler** (`AUDIENCES`, yeniden kullanılır): `isleyen_sandik_yoneticileri` (işleyen sandıkta işlem girme
-  yetkisi olanlar), `isleyen_sandik_uyeleri`. "İşleyen sandık" istatistik sayfasının ölçütüdür
+  yetkisi olanlar), `isleyen_sandik_baskanlari` (yalnızca yönetici yetkisi), `isleyen_sandik_uyeleri`. "İşleyen sandık" istatistik sayfasının ölçütüdür
   (`intro/utils.py → collect_sandik_facts`, `is_recently_active`: etkin, ≥3 aktif üye, ≥20 para hareketi, son 6
   ayda hareket). Kullanıcı sordu: açılıp hiç kullanılmamış deneme sandıklarının yöneticilerine duyuru gitmesin.
   2026-11 gerçek veride bu ölçütle 15 yöneticiden 6'sı kaldı. Yeni bir kitle gerekirse buraya fonksiyon eklenir.
@@ -1238,6 +1272,7 @@ olmaması gereken her karakter `FormulaError` (bir `ValueError`) verir.
 Sunucu **Python 3.9**'dur: `requirements.txt`teki sürümler 3.9'u destekleyen son sürümlerdir (2026-11'de
 güncellendi). `cexprtk` 2026-11'de kaldırıldı (kurulu hâlde ~108 MB), yerine `simpleeval` geldi (bkz. "Kural formülleri"). Uygulama ana sitenin altında yayınlandığında sunucuya kurulan, ana deponun kökündeki birleşik
 `requirements.txt`tir; buradaki dosya onunla aynı sürümlerde tutulur.
+`openpyxl` (3.1.5) 2026-12'de sandık yedeğinin Excel'i için eklendi; ana depoda başka uygulamalar için zaten kuruluydu.
 
 ## Yerelde çalıştırma ve test
 

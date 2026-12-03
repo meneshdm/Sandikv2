@@ -28,6 +28,8 @@
   .rp-actions { margin-top: 18px; }
   .rp-manager { border-color: #f5c542; background-color: rgba(245, 197, 66, .08); }
   .rp-manager .rp-check { margin-bottom: 8px; }
+  .rp-backup { border-color: #9cc9e8; background-color: rgba(26, 155, 215, .06); }
+  .rp-backup .rp-backup-row { padding-left: 0; margin-bottom: 12px; }
 </style>
 
 <p class="rp-note">
@@ -77,6 +79,33 @@
       {% endfor %}
       {% for error in manager_field.errors %}
         <p class="rp-desc" style="color:#b71c1c;">{{ error }}</p>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  {#
+    Sandık yedeği e-postası (sandik/utils/sandik_backup_email.py). Yalnızca kişinin yönetici yetkisi olduğu
+    sandık varsa görünür; varsayılan kapalıdır, sandık sandık sıklık seçilir.
+  #}
+  {% if form.backup_sandiks %}
+    <div class="rp-card rp-backup">
+      <p class="rp-title">Sandık yedeği</p>
+      <p class="rp-desc">
+        Yönettiğiniz sandığın bütün kayıtları (üyeler, para giriş/çıkışları, aidatlar, borçlar, taksitler ...)
+        <strong>Excel</strong> ve <strong>SQL</strong> dosyası olarak e-postanıza gelir. Aylık yedek ayın ilk
+        gecesi gelir; ilk yedek, açtığınız gecenin sabahında gelir.
+      </p>
+      {% for value, label in form.backup_sandiks %}
+        {% set field_name = form.BACKUP_FIELD_PREFIX ~ value %}
+        {% set current = form.backup_frequencies.get(value, "off") %}
+        <div class="rp-day rp-backup-row">
+          <label for="{{ field_name }}"><strong>{{ label }}</strong></label>
+          <select name="{{ field_name }}" id="{{ field_name }}">
+            {% for option_value, option_label in form.BACKUP_FREQUENCIES.items() %}
+              <option value="{{ option_value }}" {% if option_value == current %}selected{% endif %}>{{ option_label }}</option>
+            {% endfor %}
+          </select>
+        </div>
       {% endfor %}
     </div>
   {% endif %}

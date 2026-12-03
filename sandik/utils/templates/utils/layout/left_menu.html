@@ -292,6 +292,30 @@
                   </li>
                 </ul>
               </li>
+              {% if current_user.has_permission(sandik=g.sandik, permission="admin") %}
+              <li id="sandik-backup-dropdown">
+                <a href="#" class="auto">
+                  <span class="pull-right text-muted">
+                    <i class="fa fa-fw fa-angle-right text"></i>
+                    <i class="fa fa-fw fa-angle-down text-active"></i>
+                  </span>
+                  <i class="fa-solid fa-box-archive"></i>
+                  <span>Sandık yedeği</span>
+                </a>
+                <ul class="nav nav-sub dk">
+                  <li class="nav-sub-header">
+                    <a href="#">
+                      <span>...</span>
+                    </a>
+                  </li>
+                  <li>
+                    <a href="{{ url_for('sandik_page_bp.sandik_backup_page', sandik_id=g.sandik.id) }}">
+                      <span>Yedeği indir / e-postayla al</span>
+                    </a>
+                  </li>
+                </ul>
+              </li>
+              {% endif %}
               <li id="sms-dropdown">
                 <a href="#" class="auto">
                   <span class="pull-right text-muted">

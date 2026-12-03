@@ -4,7 +4,7 @@ from wtforms import PasswordField, SubmitField, BooleanField, StringField, Email
 from wtforms.validators import Email, Optional, EqualTo
 
 from sandik.utils.forms import CustomFlaskForm, input_required_validator, max_length_validator, PhoneNumberValidator
-from sandik.utils.db_models import ReminderPreference
+from sandik.utils.db_models import ReminderPreference, SandikBackupPreference
 
 
 class WebUserForm(CustomFlaskForm):
@@ -222,8 +222,28 @@ class ReminderPreferenceForm(CustomFlaskForm):
 
     submit = SubmitField(label="Kaydet")
 
+    # Sandık yedeği e-postası: sandık başına bir seçim kutusu (`backup_frequency-<sandık kimliği>`). Sayısı
+    # kişiye göre değiştiği için WTForms alanı değil; seçenekler `set_backup_sandiks` ile kurulur, değerler
+    # `backup_frequencies_from` ile istekten okunur (`SandikBackupPreference.is_valid` dışındakiler atılır).
+    BACKUP_FIELD_PREFIX = "backup_frequency-"
+    BACKUP_FREQUENCIES = SandikBackupPreference.strings
+    backup_sandiks = ()
+    backup_frequencies = {}
+
     def set_managed_sandiks(self, sandiks):
         self.manager_sandik_ids.choices = [(s.id, s.name) for s in sandiks]
+
+    def set_backup_sandiks(self, sandiks, frequencies):
+        self.backup_sandiks = [(s.id, s.name) for s in sandiks]
+        self.backup_frequencies = dict(frequencies)
+
+    def backup_frequencies_from(self, request_form):
+        result = {}
+        for sandik_id, _ in self.backup_sandiks:
+            value = request_form.get(f"{self.BACKUP_FIELD_PREFIX}{sandik_id}")
+            if SandikBackupPreference.is_valid(value):
+                result[sandik_id] = value
+        return result
 
     def __init__(self, form_title='E-posta hatırlatma tercihlerim', *args, **kwargs):
         # form_name/form_id şablondaki JS seçicisiyle eşleşmeli (parts/reminder_preference_form.html)

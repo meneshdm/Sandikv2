@@ -522,6 +522,40 @@ class WebUser(db.Entity, UserMixin):
                    if (sat.is_admin or sat.can_write) and sat.sandik_ref.is_active}
         return sorted(sandiks, key=lambda s: turkish_sort_key(s.name))
 
+    def get_admin_sandiks(self):
+        """**Yönetici yetkisi** olduğu (`SandikAuthorityType.is_admin`) etkin sandıklar, türkçe sıralı.
+
+        Sandık yedeği yalnızca bu sandıklar için alınabilir (kullanıcı istedi; bkz. `SandikBackupPreference`).
+        """
+        sandiks = {sat.sandik_ref for sat in self.sandik_authority_types_set
+                   if sat.is_admin and sat.sandik_ref.is_active}
+        return sorted(sandiks, key=lambda s: turkish_sort_key(s.name))
+
+    def get_sandik_backup_frequencies(self):
+        """Yedek e-postası istenen sandıklar: `{sandık kimliği: SandikBackupPreference.DAILY | MONTHLY}`.
+
+        Varsayılan boştur (özellik kapalı). Json elle bozulmuşsa tanınmayan satırlar atlanır.
+        """
+        value = (self.preferences or {}).get(SandikBackupPreference.KEY) or {}
+        if not hasattr(value, "items"):
+            return {}
+        result = {}
+        for sandik_id, frequency in value.items():
+            try:
+                sandik_id = int(sandik_id)
+            except (TypeError, ValueError):
+                continue
+            if SandikBackupPreference.is_valid(frequency) and frequency != SandikBackupPreference.OFF:
+                result[sandik_id] = frequency
+        return result
+
+    def get_sandik_backup_sent(self):
+        """Son gönderilen yedeklerin günü: `{sandık kimliği: "YYYY-MM-DD"}`."""
+        value = (self.preferences or {}).get(SandikBackupPreference.SENT_KEY) or {}
+        if not hasattr(value, "items"):
+            return {}
+        return {int(k): v for k, v in value.items() if str(k).isdigit() and isinstance(v, str)}
+
 
 class ReminderPreference:
     """**Entity değildir**: `WebUser.preferences` Json'undaki hatırlatma anahtarlarının sabitleri.
@@ -559,6 +593,44 @@ class ManagerReminderPreference:
     liste olarak tutulur. **Varsayılan kapalıdır** (anahtar yok = boş liste).
     """
     SANDIK_IDS_KEY = "manager_reminder_sandik_ids"
+
+
+class SandikBackupPreference:
+    """**Entity değildir**: `WebUser.preferences` Json'undaki sandık yedeği e-postası anahtarları.
+
+    Sandıkta yönetici yetkisi olan kişi isterse sandığın yedeği (Excel + SQL, `sandik/backup/sandik_backup.py`)
+    e-postasına gelir (`sandik/utils/sandik_backup_email.py`). Tercih sandık başınadır ve sıklığı kişi seçer:
+    her gün ya da her ay. **Varsayılan kapalıdır.**
+
+    - `KEY`: `{"<sandık kimliği>": "daily" | "monthly"}` (Json anahtarları metindir).
+    - `SENT_KEY`: `{"<sandık kimliği>": "YYYY-MM-DD"}`, son gönderildiği gün. Mükerrer engeli budur: günlükte o gün,
+      aylıkta o ay gönderildiyse gönderilmez. Gecelik görev bir gece çalışmazsa sonraki gece telafi eder.
+    """
+    KEY = "sandik_backup"
+    SENT_KEY = "sandik_backup_sent"
+
+    OFF = "off"
+    DAILY = "daily"
+    MONTHLY = "monthly"
+
+    strings = {
+        OFF: "Gönderilmesin",
+        DAILY: "Her gün",
+        MONTHLY: "Her ay",
+    }
+
+    @classmethod
+    def is_valid(cls, frequency):
+        return frequency in cls.strings
+
+    @classmethod
+    def is_due(cls, frequency, last_sent, today):
+        """Bugün gönderilmeli mi? `last_sent` son gönderim günü ("YYYY-MM-DD") ya da `None`."""
+        if frequency == cls.DAILY:
+            return last_sent != today.isoformat()
+        if frequency == cls.MONTHLY:
+            return not last_sent or last_sent[:7] != today.isoformat()[:7]
+        return False
 
 
 class Log(db.Entity):

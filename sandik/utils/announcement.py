@@ -49,6 +49,12 @@ def managers_of_running_sandiks(web_user, context):
     return [s for s in web_user.get_managed_sandiks() if s.id in running]
 
 
+def admins_of_running_sandiks(web_user, context):
+    """İşleyen sandıklarda **yönetici yetkisi** (başkan) olanlar; yazma/okuma yetkisi yetmez."""
+    running = _running_sandik_ids(context)
+    return [s for s in web_user.get_admin_sandiks() if s.id in running]
+
+
 def members_of_running_sandiks(web_user, context):
     """İşleyen sandıklarda etkin üyeliği olanlar."""
     running = _running_sandik_ids(context)
@@ -58,6 +64,7 @@ def members_of_running_sandiks(web_user, context):
 
 AUDIENCES = {
     "isleyen_sandik_yoneticileri": managers_of_running_sandiks,
+    "isleyen_sandik_baskanlari": admins_of_running_sandiks,
     "isleyen_sandik_uyeleri": members_of_running_sandiks,
 }
 
@@ -85,6 +92,13 @@ ANNOUNCEMENTS = (
         audience="isleyen_sandik_yoneticileri",
         last_day=date(2026, 12, 31),
         skip=lambda web_user: bool(web_user.get_manager_reminder_sandik_ids()),
+    ),
+    # Kullanıcı istedi: yalnızca başkanlara (yönetici yetkisi) gitsin, özelliği açmış olana da gitsin (skip yok).
+    Announcement(
+        key="sandik_yedegi",
+        subject="📦 Yeni: Sandığınızın yedeği Excel olarak e-postanıza gelsin",
+        audience="isleyen_sandik_baskanlari",
+        last_day=date(2027, 1, 31),
     ),
 )
 

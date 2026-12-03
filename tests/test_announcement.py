@@ -82,6 +82,28 @@ def test_goes_only_to_managers_of_running_sandiks_and_only_once():
         assert announcement.was_sent(WebUser.get(email_address=manager_email), "deneme_duyurusu")
 
 
+def test_admins_audience_skips_write_only_authority_and_includes_those_who_opted_in():
+    from sandik.sandik import db as sandik_db
+
+    manager_email, _ = _setup()
+    with db_session:
+        manager = WebUser.get(email_address=manager_email)
+        sandik = manager.get_admin_sandiks()[0]
+        writer = factories.make_web_user(name="Yazma", surname="Yetkili")
+        sandik_db.create_sandik_authority(created_by=manager, name="Sayman", can_write=True, sandik_ref=sandik,
+                                          web_users_set=writer)
+        # Özelliği açmış başkana da gider (kullanıcı istedi).
+        auth_db.update_sandik_backup_preference(web_user=manager, updated_by=manager, frequencies={sandik.id: "monthly"})
+        flush()
+        writer_email = writer.email_address
+
+    backup = announcement.get("sandik_yedegi")
+    assert backup is not None and backup.audience == "isleyen_sandik_baskanlari" and backup.skip is None
+    result, recorder = run(backup)
+    assert [m["to"] for m in recorder.sent] == [manager_email]
+    assert writer_email not in [m["to"] for m in recorder.sent]
+
+
 def test_members_audience():
     _setup()
     members = announcement.Announcement(key="uyelere", subject="X", audience="isleyen_sandik_uyeleri",
@@ -95,7 +117,9 @@ def test_skip_and_last_day():
                                          last_day=DUYURU.last_day, skip=lambda u: u.email_address == manager_email)
     assert run(skipping)[0]["recipients"] == 0
 
-    assert announcement.active_announcements(DUYURU.last_day + timedelta(days=1)) == []
+    last_day = max(a.last_day for a in announcement.ANNOUNCEMENTS)
+    assert announcement.active_announcements(last_day + timedelta(days=1)) == []
+    assert announcement.active_announcements(last_day) != []
 
 
 def test_failed_or_test_address_sending_is_not_marked(monkeypatch):
