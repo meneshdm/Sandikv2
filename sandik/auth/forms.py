@@ -213,6 +213,12 @@ class ReminderPreferenceForm(CustomFlaskForm):
         coerce=str,
     )
 
+    # Site bildirimleri e-postayla da gelsin (sandik/utils/notification_email.py). Varsayılan kapalı.
+    notification_email_enabled = BooleanField(
+        label="Site bildirimleri e-postayla da gelsin",
+        default=False
+    )
+
     # Yönetici ön hatırlatması: açık olduğu sandıklar. Seçenekler sayfada, kişinin işlem girme yetkisi
     # olduğu sandıklarla doldurulur (`set_managed_sandiks`); hiç yoksa bölüm gösterilmez.
     manager_sandik_ids = SelectMultipleField(
@@ -225,7 +231,7 @@ class ReminderPreferenceForm(CustomFlaskForm):
     def set_managed_sandiks(self, sandiks):
         self.manager_sandik_ids.choices = [(s.id, s.name) for s in sandiks]
 
-    def __init__(self, form_title='E-posta hatırlatma tercihlerim', *args, **kwargs):
+    def __init__(self, form_title='E-posta tercihlerim', *args, **kwargs):
         # form_name/form_id şablondaki JS seçicisiyle eşleşmeli (parts/reminder_preference_form.html)
         kwargs.setdefault("form_name", "reminder_preference_form")
         kwargs.setdefault("form_id", "reminder_preference_form")

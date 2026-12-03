@@ -2,7 +2,8 @@ from passlib.hash import pbkdf2_sha256 as hasher
 from pony.orm import flush
 
 from sandik.auth.exceptions import EmailAlreadyExist
-from sandik.utils.db_models import WebUser, Log, ReminderPreference, ManagerReminderPreference, get_updated_fields
+from sandik.utils.db_models import WebUser, Log, ReminderPreference, ManagerReminderPreference, \
+    NotificationEmailPreference, get_updated_fields
 
 
 # Kişisel API anahtarı (Cüzdan bağlantısı) `WebUser.preferences` içinde bu anahtarlarla durur
@@ -109,6 +110,22 @@ def update_manager_reminder_preference(web_user, updated_by, sandik_ids) -> WebU
                         {"new": new_ids, "old": old_ids}})[:1000])
 
     web_user.preferences[ManagerReminderPreference.SANDIK_IDS_KEY] = new_ids
+    flush()
+    return web_user
+
+
+def update_notification_email_preference(web_user, updated_by, enabled) -> WebUser:
+    """"Site bildirimleri e-postayla da gelsin" tercihini `WebUser.preferences` Json'una yazar.
+
+    Json'daki diğer tercihlere dokunulmaz; değer değiştiyse `Log` yazılır.
+    """
+    enabled = bool(enabled)
+    old = web_user.wants_notification_email()
+    if enabled != old and updated_by:
+        Log(web_user_ref=updated_by, type=Log.TYPE.WEB_USER.UPDATE, logged_web_user_ref=web_user,
+            detail=str({f"preferences.{NotificationEmailPreference.KEY}": {"new": enabled, "old": old}}))
+
+    web_user.preferences[NotificationEmailPreference.KEY] = enabled
     flush()
     return web_user
 
