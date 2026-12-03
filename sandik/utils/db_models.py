@@ -49,6 +49,7 @@ class MoneyTransaction(db.Entity):
     logs_set = Set('Log')
     member_ref = Required('Member')
     sub_receipts_set = Set('SubReceipt')
+    debt_requests_set = Set('DebtRequest')
 
     class TYPE:
         REVENUE = 0  # sandık geliri
@@ -190,6 +191,7 @@ class Member(db.Entity):
     shares_set = Set(Share)
     piece_of_debts_set = Set('PieceOfDebt')
     preferences = Required(Json, default={"pay_at_beginning_of_month": True})
+    debt_requests_set = Set('DebtRequest')
     composite_key(sandik_ref, web_user_ref)
 
     def get_balance(self):
@@ -435,6 +437,8 @@ class WebUser(db.Entity, UserMixin):
     notifications_set = Set('Notification')
     preferences = Required(Json, default={"reminder_month_start_day": 1, "reminder_next_month_day": 25})
     sms_packages_set = Set('SmsPackage')
+    created_debt_requests_set = Set('DebtRequest', reverse='created_by_ref')
+    resolved_debt_requests_set = Set('DebtRequest', reverse='resolved_by_ref')
 
     @property
     def is_active(self):
@@ -705,6 +709,15 @@ class Log(db.Entity):
             CREATE = first + 1
             DELETE = first + 3
 
+        class DEBT_REQUEST:
+            first, last = 1800, 1899
+            CREATE = first + 1
+            UPDATE_SETTINGS = first + 2
+            APPROVE = first + 11
+            REJECT = first + 12
+            CANCEL = first + 13
+            REOPEN = first + 14  # onaylandığı para işlemi silindi, talep yeniden beklemede
+
         class LOG_LEVEL:
             first, last = 10000, 10099
             INFO = first + 11
@@ -731,6 +744,8 @@ class Sandik(db.Entity):
     # Sandığın para birimi. `default` şart: yedekten geri yüklemede eski yedeklerde bu anahtar
     # bulunmaz ve `restore_table` yalnızca JSON'daki alanları verir (bkz. backup/db.py).
     currency = Required(int, default=money.Currency.DEFAULT)
+    # Tek elemanlıdır (DebtRequestSettings.sandik_ref unique); Set olması yedekleme kolaylığı içindir.
+    debt_request_settings_set = Set('DebtRequestSettings')
 
     class TYPE:
         CLASSIC = 1
@@ -774,6 +789,18 @@ class Sandik(db.Entity):
 
     def get_active_members(self):
         return self.members_set.filter(lambda m: m.is_active)
+
+    def get_debt_request_settings(self):
+        """Borç talebi ayarları; özellik hiç açılmamışsa None."""
+        return self.debt_request_settings_set.select().first()
+
+    def is_debt_request_enabled(self):
+        settings = self.get_debt_request_settings()
+        return bool(settings and settings.is_enabled)
+
+    def waiting_debt_requests_count(self):
+        return select(r for r in DebtRequest
+                      if r.member_ref.sandik_ref == self and r.status == DebtRequest.STATUS.WAITING).count()
 
     def get_shares(self, all_shares=False, is_active=True):
         if all_shares:
@@ -1378,6 +1405,59 @@ class WebsiteTransaction(db.Entity):
                 return "-"
         else:
             return self.web_user_ref.name_surname if self.web_user_ref else self.payer
+
+
+class DebtRequest(db.Entity):
+    """Üyenin sitedeki "Borç iste" sohbetinden gönderdiği borç talebi.
+
+    Talep **para hareketi değildir**: yönetici onaylayana kadar sandığın hesabına hiçbir şey yazılmaz. Onayda
+    normal bir para çıkışı (`MoneyTransaction`) ve borç(lar) oluşturulur, talep o işleme bağlanır.
+    Sıra, öneri ve kasa tahmini `sandik/debt_request/utils.py`dedir.
+    """
+    id = PrimaryKey(int, auto=True)
+    member_ref = Required(Member)
+    amount = Required(Decimal)
+    number_of_installment = Required(int)
+    needed_date = Required(date)  # üyenin "ne zamana lazım" cevabı
+    status = Required(int)
+    note = Optional(str, 500)
+    creation_time = Required(datetime, default=lambda: datetime.now())
+    created_by_ref = Required(WebUser, reverse='created_debt_requests_set')
+    resolved_time = Optional(datetime)
+    resolved_by_ref = Optional(WebUser, reverse='resolved_debt_requests_set')
+    resolution_note = Optional(str, 500)
+    money_transaction_ref = Optional(MoneyTransaction)
+
+    class STATUS:
+        WAITING = 1
+        APPROVED = 2  # borç verildi ve sandığa işlendi
+        REJECTED = 3
+        CANCELLED = 4  # üye vazgeçti
+
+        strings = {WAITING: "Bekliyor", APPROVED: "Verildi", REJECTED: "Reddedildi", CANCELLED: "İptal edildi"}
+
+    @property
+    def sandik_ref(self):
+        return self.member_ref.sandik_ref
+
+    def status_str(self):
+        return self.STATUS.strings.get(self.status, "?")
+
+    def is_waiting(self):
+        return self.status == self.STATUS.WAITING
+
+
+class DebtRequestSettings(db.Entity):
+    """Sandık başına borç talebi ayarları. Kayıt yoksa özellik o sandıkta **kapalıdır**.
+
+    Ayrı bir tablo olmasının sebebi şema taşıması gerektirmemesidir: Pony eksik tabloyu kendisi oluşturur,
+    `Sandik` tablosuna sütun eklenmez (sütun bu tarafta, `sandik_ref`dedir).
+    """
+    id = PrimaryKey(int, auto=True)
+    sandik_ref = Required(Sandik, unique=True)
+    is_enabled = Required(bool, default=False)
+    # Yeni üyenin borç talep edebilmesi için geçmesi gereken üyelik süresi (ay).
+    wait_months = Required(int, default=3)
 
 
 # Bağlantı hedefi tek yerden üretilir: `db.bind()` ile taşımaların farklı veritabanına bakması,

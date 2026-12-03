@@ -276,6 +276,9 @@ def delete_money_transaction(money_transaction, removed_by):
         **logged_ref_items)
     for log in money_transaction.logs_set:
         log.detail += f", deleted_money_transaction_id: {money_transaction.id}"
+    # Bu işlemle karşılanmış borç talebi varsa, borç geri alındığı için talep yeniden beklemeye döner
+    from sandik.debt_request import db as debt_request_db
+    debt_request_db.reopen_requests_of_deleted_transaction(money_transaction, reopened_by=removed_by)
     money_transaction.delete()
 
 

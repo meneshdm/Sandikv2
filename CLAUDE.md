@@ -412,7 +412,7 @@ istenmiyor. Altyapı geneldir, **duyuru veridir**:
 - Gecelik iş son günü (`last_day`) geçmemiş bütün duyuruları dener: deploy'dan sonraki ilk gece gider, son güne
   kadar hedefe yeni giren de alır. Son gün geçince duyuru hiçbir şey yapmaz; **temizlik**: `ANNOUNCEMENTS`taki
   satır ve şablonu silinir (kişilerdeki işaretler zararsız kalır).
-- **Hedef kitleler** (`AUDIENCES`, yeniden kullanılır): `isleyen_sandik_yoneticileri` (işleyen sandıkta işlem girme
+- **Hedef kitleler** (`AUDIENCES`, yeniden kullanılır): `sandik_yoneticileri` (etkin herhangi bir sandıkta işlem girme yetkisi olanlar; borç talebi duyurusu için kullanıcı "bütün yöneticiler" dedi), `isleyen_sandik_yoneticileri` (işleyen sandıkta işlem girme
   yetkisi olanlar), `isleyen_sandik_uyeleri`. "İşleyen sandık" istatistik sayfasının ölçütüdür
   (`intro/utils.py → collect_sandik_facts`, `is_recently_active`: etkin, ≥3 aktif üye, ≥20 para hareketi, son 6
   ayda hareket). Kullanıcı sordu: açılıp hiç kullanılmamış deneme sandıklarının yöneticilerine duyuru gitmesin.
@@ -1292,3 +1292,28 @@ Bunlar `.env` üzerinden **gerçek veritabanına** bağlanır. Çalıştırmadan
 ## TODO.txt
 
 Depo kökündeki `TODO.txt` serbest biçimli yapılacaklar listesidir; bilinen eksikler orada.
+
+## Borç talebi (`/sandik/<id>/borc-iste`, `/sandik/<id>/borc-talepleri`)
+
+Üyeler borç isteğini yöneticiye mesajla yazmak yerine sitedeki butonlu sohbetten gönderir (tutar → ne zamana lazım
+→ taksit → not); yönetici talepler sayfasında kasaya ve sıraya göre öneriyi görür, parayı gönderince "işle" der ve
+para çıkışı + borç sandığa yazılır.
+
+- Modül `sandik/debt_request/`. Tablolar `DebtRequest`, `DebtRequestSettings` (yeni tablo olduğu için **şema taşıması
+  gerekmez**; ayarlar `Sandik`e sütun eklemek yerine bu yüzden ayrı tablodadır). Ayar kaydı yoksa özellik kapalıdır.
+  Ayarlar: aç/kapa, yeni üyenin borç isteyemeyeceği ay sayısı. Limit ve taksit sandık kurallarından gelir.
+- Borç türü (planlı/acil) **yoktur** (kullanıcı kaldırttı); bütün talepler tek sıradadır.
+- Sıra kuralı (`utils.py` başındaki açıklama): talep geldiği an değerlendirilir; resmi borç sırası
+  (`get_borrowing_priority`) **yalnızca talep edenler arasında** önceliği belirler; sıradaki talebe kasa yetmiyorsa
+  arkasındakiler onu geçemez. Yönetici kartında üyenin resmi sıradaki yeri "N / toplam hisse" olarak görünür.
+- Kasa tahmini (`cash_forecast`): bugünkü kasa + gelecek aylarda vadesi gelecek ödenmemiş taksitler + aidatlar
+  (henüz oluşmamış aidatlar aktif hisse × üyenin aylık aidatı). Vadesi geçmiş borçlar ve onaylanacak yeni borçların
+  taksitleri sayılmaz. Her talep için önündekilerle birlikte gereken toplamın hangi ay biriktiği bulunur ve
+  "ne zamana lazım" tarihiyle karşılaştırılır. Üye de göndermeden önce aynı hesabı görür (`preview_for_member`,
+  veritabanına yazmayan `HypotheticalRequest`).
+- Onay, yöneticinin elle para çıkışı girdiği sayfadaki doğrulamayı (`validate_money_transaction_for_expense`) ve
+  `add_money_transaction`ı kullanır; ayrı bir borç yazma yolu yoktur.
+- Üyeye başka üyelerin adı ve kasadaki tutar gösterilmez; yalnızca sırası, önündeki taleplerin toplamı ve tahmin.
+- Bildirim: yöneticilere site içi bildirim + (ayarlıysa) e-posta; üyeye sonuç bildirimi. E-posta, hatırlatmalarla aynı
+  valf/test adresine uyar. Özelliğin duyurusu `borc_talebi` anahtarıyla, `sandik_yoneticileri` kitlesine (bütün
+  sandıkların yöneticileri; açmış olan atlanır). Testler: `tests/test_debt_request.py`.

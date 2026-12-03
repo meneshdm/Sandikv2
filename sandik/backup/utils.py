@@ -46,7 +46,8 @@ def restore_database(backup_data):
         db.reset_database(db.DATABASE_TABLES_TO_BACKUP_WITH_ORDER)
 
         for table in db.DATABASE_TABLES_TO_BACKUP_WITH_ORDER:
-            db.restore_table(table=table, rows=backup_data[table.__name__])
+            # Sonradan eklenen tablolar (ör. borç talepleri) eski yedeklerde yoktur: boş kabul edilir.
+            db.restore_table(table=table, rows=backup_data.get(table.__name__, []))
 
         inconsistencies = db.recalculate_derived_fields_for_all_rows()
         if inconsistencies:

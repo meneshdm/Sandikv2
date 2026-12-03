@@ -56,7 +56,16 @@ def members_of_running_sandiks(web_user, context):
     return sorted(sandiks, key=lambda s: turkish_sort_key(s.name))
 
 
+def managers_of_all_sandiks(web_user, context):
+    """Etkin herhangi bir sandıkta işlem girme yetkisi (yönetici ya da yazma yetkili) olanlar.
+
+    Borç talebi duyurusu için kullanıcı istedi: "bütün sandık yöneticilerine" (işleyen sandık ölçütü olmadan).
+    """
+    return web_user.get_managed_sandiks()
+
+
 AUDIENCES = {
+    "sandik_yoneticileri": managers_of_all_sandiks,
     "isleyen_sandik_yoneticileri": managers_of_running_sandiks,
     "isleyen_sandik_uyeleri": members_of_running_sandiks,
 }
@@ -85,6 +94,14 @@ ANNOUNCEMENTS = (
         audience="isleyen_sandik_yoneticileri",
         last_day=date(2026, 12, 31),
         skip=lambda web_user: bool(web_user.get_manager_reminder_sandik_ids()),
+    ),
+    Announcement(
+        key="borc_talebi",
+        subject="💬 Yeni: Üyeleriniz borç isteğini artık siteden gönderebilir",
+        audience="sandik_yoneticileri",
+        last_day=date(2027, 2, 28),
+        # Yönettiği sandıkların hepsinde özelliği zaten açmışsa duyuruya gerek yok
+        skip=lambda web_user: all(s.is_debt_request_enabled() for s in web_user.get_managed_sandiks()),
     ),
 )
 

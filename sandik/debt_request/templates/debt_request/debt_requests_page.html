@@ -1,0 +1,172 @@
+{% extends "utils/layout.html" %}
+{% import "utils/parts/macros.html" as macros %}
+
+{% block css_block %}
+<style>
+  .dr-stat { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 15px; }
+  .dr-stat > div { flex: 1 1 140px; background: #fff; border: 1px solid #e1e4e8; border-radius: 6px; padding: 10px 12px; }
+  .dr-stat .v { font-size: 20px; font-weight: 600; }
+  .dr-stat .l { color: #7b8794; font-size: 12px; }
+  .dr-req { border: 1px solid #e1e4e8; border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; background: #fff; }
+  .dr-req.ready { border-left: 4px solid #27c24c; }
+  .dr-req.waiting_cash { border-left: 4px solid #c9d1d9; }
+  .dr-req.over_limit { border-left: 4px solid #f05050; }
+  .dr-req-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .dr-req-head .amount { font-size: 17px; font-weight: 600; white-space: nowrap; }
+  .dr-req .meta { color: #7b8794; font-size: 12px; margin-top: 4px; }
+  .dr-facts { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 6px; }
+  .dr-facts div { display: flex; flex-direction: column; }
+  .dr-facts span { color: #7b8794; font-size: 11px; }
+  .dr-facts b { font-size: 14px; }
+  .dr-estimate { margin-top: 6px; padding: 5px 9px; border-radius: 4px; font-size: 13px; }
+  .dr-estimate.ok { background: #eaf7ee; color: #1e6b34; }
+  .dr-estimate.late { background: #fff4e0; color: #8a5a00; }
+  .dr-req .iban { font-family: monospace; font-size: 13px; background: #f6f8fa; padding: 2px 6px; border-radius: 4px; }
+  .dr-req .btns { margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-start; }
+  .dr-req details summary { cursor: pointer; list-style: none; }
+  .dr-req details summary::-webkit-details-marker { display: none; }
+  .dr-req details form { margin-top: 6px; display: flex; gap: 6px; }
+</style>
+{% endblock %}
+
+{% macro request_card(item, show_actions) %}
+  {% set r = item.request %}
+  {% set wu = r.member_ref.web_user_ref %}
+  {% set bank = wu.get_primary_bank_account() if wu else None %}
+  <div class="dr-req {{ item.state }}">
+    <div class="dr-req-head">
+      <div>
+        <b>{{ item.queue_number }}. {{ wu.name_surname if wu else "?" }}</b>
+        <span class="label {{ 'bg-success' if item.state == g.ITEM_STATE.READY else ('bg-danger' if item.state == g.ITEM_STATE.OVER_LIMIT else 'bg-light') }}">
+          {{ g.ITEM_STATE.strings[item.state] }}</span>
+      </div>
+      <div class="amount">{{ g.sandik.amount_str(r.amount) }}</div>
+    </div>
+    <div class="dr-facts">
+      <div><span>Borç alma sırası</span>
+        <b>{% if item.priority_number %}{{ item.priority_number }} / {{ item.priority_total }}{% else %}—{% endif %}</b></div>
+      <div><span>Ne zamana lazım</span><b>{{ r.needed_date.strftime("%d.%m.%Y") }}</b></div>
+      <div><span>Taksit</span><b>{{ r.number_of_installment }}</b></div>
+    </div>
+    {% if item.estimate %}
+      {% set e = item.estimate %}
+      <div class="dr-estimate {{ 'ok' if e.on_time else 'late' }}">
+        {% if e.kind == "now" %}✅ Kasada şu an var
+        {% elif e.kind == "beyond" %}❗ Önümüzdeki 3 yılda bu kadar para birikmiyor
+        {% elif e.on_time %}✅ {{ e.text }} · istenen tarihe yetişiyor
+        {% else %}⏳ {{ e.text }} · istenen tarihten ({{ r.needed_date.strftime("%d.%m.%Y") }}) sonra{% endif %}
+      </div>
+    {% endif %}
+    {% if item.state == g.ITEM_STATE.OVER_LIMIT %}
+      <div class="dr-estimate late">Üyenin şu anki limiti {{ g.sandik.amount_str(item.limit) }}; talep limitin üstünde.</div>
+    {% endif %}
+    <div class="meta">Gönderilme: {{ r.creation_time.strftime("%d.%m.%Y %H:%M") }}</div>
+    {% if r.note %}<div style="margin-top:4px;">“{{ r.note }}”</div>{% endif %}
+    {% if show_actions %}
+      <div style="margin-top:6px;">
+        {% if bank %}
+          <span class="text-muted text-xs">IBAN ({{ bank.title }}):</span><br>
+          <span class="iban">{{ bank.get_iban_string() }}</span>
+        {% else %}
+          <span class="text-muted text-xs">Üyenin kayıtlı banka hesabı yok.</span>
+        {% endif %}
+      </div>
+    {% endif %}
+    {% if g.can_write %}
+    <div class="btns">
+      {% if show_actions %}
+      <a href="{{ url_for('debt_request_page_bp.approve_page', sandik_id=g.sandik.id, request_id=r.id) }}"
+         class="btn btn-success btn-sm dialog-confirm" data-method="post"
+         confirm-message="{{ wu.name_surname if wu else '' }} için {{ g.sandik.amount_str(r.amount) }} ({{ r.number_of_installment }} taksit) borç bugünün tarihiyle sandığa işlenecek. Parayı gönderdiniz mi?">
+        <i class="fa-solid fa-check"></i> Parayı gönderdim, işle</a>
+      {% endif %}
+      <details>
+        <summary class="btn btn-default btn-sm">Reddet</summary>
+        <form method="post" action="{{ url_for('debt_request_page_bp.reject_page', sandik_id=g.sandik.id, request_id=r.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="text" name="reason" class="form-control input-sm" maxlength="300" placeholder="Sebep (üyeye gösterilir)">
+          <button type="submit" class="btn btn-danger btn-sm">Reddet</button>
+        </form>
+      </details>
+    </div>
+    {% endif %}
+  </div>
+{% endmacro %}
+
+{% block content_block %}
+  {{ macros.page_header(page_info.title) }}
+  <div class="wrapper-md">
+
+    {% if not g.settings or not g.settings.is_enabled %}
+    <div class="alert alert-info">
+      Borç talebi bu sandıkta kapalı; üyeler "Borç iste" menüsünü görmüyor.
+      {% if g.can_admin %}Aşağıdaki <b>Ayarlar</b> bölümünden açabilirsiniz.{% endif %}
+    </div>
+    {% endif %}
+
+    <div class="dr-stat">
+      <div><div class="l">Kasadaki para</div><div class="v">{{ g.sandik.amount_str(g.plan.cash) }}</div></div>
+      <div><div class="l">Bekleyen talep</div><div class="v">{{ g.plan["items"]|length }}</div></div>
+      <div><div class="l">Önerilenler verilince kalan</div><div class="v">{{ g.sandik.amount_str(g.plan.remaining) }}</div></div>
+    </div>
+
+    <h4 class="m-t-none">Şimdi verilebilir</h4>
+    {% if g.plan.ready %}
+      <p class="text-muted text-xs">Kasaya ve sıraya göre karşılanabilen talepler. Parayı gönderdikten sonra
+        “işle”ye basın: para çıkışı ve taksitler sandığa yazılır, üyeye bildirim gider.</p>
+      {% for item in g.plan.ready %}{{ request_card(item, True) }}{% endfor %}
+    {% else %}
+      <p class="text-muted">Şu an kasanın karşılayabildiği bekleyen talep yok.</p>
+    {% endif %}
+
+    {% set waiting = g.plan.waiting %}
+    {% if waiting %}
+      <h4>Bekleme listesi</h4>
+      <p class="text-muted text-xs">Talepler resmi borç sırasına göre dizili. Sıradaki talebe kasa yetmiyorsa
+        arkasındakiler onu geçemez. Tahmin: bugünkü kasa + vadesi gelecek aidat ve taksitler (herkes zamanında öderse).</p>
+      {% for item in waiting %}{{ request_card(item, False) }}{% endfor %}
+    {% endif %}
+
+    {% if g.history %}
+    <h4>Son sonuçlananlar</h4>
+    <div class="panel panel-default">
+      <div class="table-responsive">
+        <table class="table table-striped m-b-none">
+          <thead><tr><th>Üye</th><th>Tutar</th><th>Durum</th><th>Tarih</th></tr></thead>
+          <tbody>
+          {% for r in g.history %}
+            <tr>
+              <td>{{ r.member_ref.web_user_ref.name_surname if r.member_ref.web_user_ref else "?" }}</td>
+              <td style="white-space:nowrap;">{{ g.sandik.amount_str(r.amount) }}</td>
+              <td>{{ r.status_str() }}{% if r.resolution_note %}<br><span class="text-muted text-xs">{{ r.resolution_note }}</span>{% endif %}</td>
+              <td style="white-space:nowrap;">{{ r.resolved_time.strftime("%d.%m.%Y") if r.resolved_time else "" }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if g.can_admin %}
+    <div class="panel panel-default">
+      <div class="panel-heading">Ayarlar</div>
+      <div class="panel-body">
+        <form method="post" action="{{ url_for('debt_request_page_bp.settings_page', sandik_id=g.sandik.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <div class="checkbox"><label>
+            <input type="checkbox" name="is_enabled" {% if g.settings and g.settings.is_enabled %}checked{% endif %}>
+            Üyeler sitede borç talebi gönderebilsin</label></div>
+          <div class="form-group">
+            <label>Yeni üye kaç ay borç isteyemesin</label>
+            <input type="number" min="0" class="form-control" name="wait_months"
+                   value="{{ g.settings.wait_months if g.settings else 3 }}">
+          </div>
+          <p class="text-muted text-xs">Borç limiti ve taksit sayısı her zamanki gibi <b>Sandık kuralları</b>ndan gelir.</p>
+          <button type="submit" class="btn btn-primary">Kaydet</button>
+        </form>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+{% endblock %}

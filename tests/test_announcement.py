@@ -95,7 +95,8 @@ def test_skip_and_last_day():
                                          last_day=DUYURU.last_day, skip=lambda u: u.email_address == manager_email)
     assert run(skipping)[0]["recipients"] == 0
 
-    assert announcement.active_announcements(DUYURU.last_day + timedelta(days=1)) == []
+    last_of_all = max(a.last_day for a in announcement.ANNOUNCEMENTS)
+    assert announcement.active_announcements(last_of_all + timedelta(days=1)) == []
 
 
 def test_failed_or_test_address_sending_is_not_marked(monkeypatch):
@@ -126,6 +127,22 @@ def test_manager_reminder_announcement_skips_who_already_enabled_it():
         sandik = _running_sandik(manager)
         auth_db.update_manager_reminder_preference(web_user=manager, updated_by=manager, sandik_ids=[sandik.id])
     assert run(announcement.get("yonetici_on_hatirlatmasi"))[0]["recipients"] == 0
+
+
+def test_debt_request_announcement_goes_to_every_manager_until_enabled():
+    """Borç talebi duyurusu "işleyen sandık" ölçütü olmadan bütün yöneticilere gider; açan atlanır."""
+    from sandik.debt_request import db as dr_db
+    manager_email, trial_email = _setup()
+    item = announcement.get("borc_talebi")
+    with db_session:
+        recipients = {r["email_address"] for r in announcement.collect_recipients(item)}
+    assert recipients == {manager_email, trial_email}
+
+    with db_session:
+        trial = WebUser.get(email_address=trial_email)
+        for sandik in trial.get_managed_sandiks():
+            dr_db.update_settings(sandik, updated_by=trial, is_enabled=True)
+    assert run(item)[0]["recipients"] == 1
 
 
 @pytest.mark.parametrize("item", announcement.ANNOUNCEMENTS, ids=lambda a: a.key)

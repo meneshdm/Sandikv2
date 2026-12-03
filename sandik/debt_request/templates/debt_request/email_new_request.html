@@ -1,0 +1,15 @@
+{% extends "email/_layout.html" %}
+{% block email_title %}Yeni borç talebi{% endblock %}
+{% block email_header %}{{ sandik.name }} · Yeni borç talebi{% endblock %}
+{% block email_content %}
+<p style="margin:0 0 12px;"><b>{{ request.member_ref.web_user_ref.name_surname }}</b> borç istedi:</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="font-size:14px; margin-bottom:16px;">
+  <tr><td style="padding:2px 16px 2px 0; color:#7b8794;">Tutar</td><td><b>{{ sandik.amount_str(request.amount) }}</b></td></tr>
+  <tr><td style="padding:2px 16px 2px 0; color:#7b8794;">Ne zamana</td><td><b>{{ request.needed_date.strftime("%d.%m.%Y") }}</b></td></tr>
+  <tr><td style="padding:2px 16px 2px 0; color:#7b8794;">Taksit</td><td><b>{{ request.number_of_installment }}</b></td></tr>
+  {% if request.note %}<tr><td style="padding:2px 16px 2px 0; color:#7b8794;">Not</td><td>{{ request.note }}</td></tr>{% endif %}
+</table>
+<p style="margin:0 0 16px;">Kasanın durumu ve sıradaki öneri talepler sayfasında:</p>
+<a href="{{ url }}" style="display:inline-block; background:#2c6fbb; color:#ffffff; text-decoration:none;
+   padding:10px 18px; border-radius:6px; font-weight:bold;">Borç taleplerini aç</a>
+{% endblock %}

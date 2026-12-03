@@ -1,0 +1,54 @@
+{# Duyuru: borç talebi (sandik/debt_request/). Son gün: 2027-02-28. #}
+{% extends "email/duyurular/_layout.html" %}
+
+{% block email_title %}Yeni özellik: üyeler borç isteğini siteden gönderebilir{% endblock %}
+
+{% block duyuru_icerik %}
+    <p style="margin:0 0 12px 0; font-size:14px; line-height:1.7;">
+        Borç isteyen üyeler bugüne kadar size mesajla yazıyor, siz de kasaya ve sıraya bakıp karar veriyordunuz.
+        Artık bu iş sitede yapılabilir.
+    </p>
+
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+           style="width:100%; margin:0 0 16px 0; background-color:#f4f8fc; border:1px solid #d6e4f3;
+                  border-radius:6px;">
+        <tr>
+            <td style="padding:14px 16px; font-size:14px; line-height:1.7;">
+                <strong style="font-size:15px;">Üye "Borç iste" ekranından talebini gönderir:</strong><br>
+                ne kadar istediğini, ne zamana lazım olduğunu ve kaç taksit istediğini. Sistem kurallara göre
+                limitini ve taksit sayısını o anda kontrol eder.
+                <br><br>
+                <strong style="font-size:15px;">Size bildirim gelir ve "Borç talepleri" sayfasında görürsünüz:</strong>
+                <ul style="margin:6px 0 0 0; padding-left:18px;">
+                    <li>kasada para varsa kime ne kadar gönderebileceğinizi (IBAN'ıyla),</li>
+                    <li>her talep sahibinin borç alma sırasında kaçıncı olduğunu,</li>
+                    <li>para yoksa, istenen tarihte kasada birikip birikmeyeceğini ya da tahminen hangi ay
+                        birikeceğini.</li>
+                </ul>
+                Parayı gönderdikten sonra tek tuşla borç ve taksitler sandığa işlenir, üyeye bildirim gider.
+            </td>
+        </tr>
+    </table>
+
+    <p style="margin:0 0 6px 0; font-size:14px; line-height:1.7;">
+        Sıralama sandığın resmi borç sırasına göre yapılır ve yalnızca talep edenler arasında geçerlidir.
+        <strong>Bu özellik kapalıdır</strong>; açmak için siteye girip sol menüden
+        <em>Sandık yönetimi → Borç talepleri → Ayarlar</em> bölümünde "Üyeler sitede borç talebi gönderebilsin"
+        kutusunu işaretleyiniz.
+    </p>
+
+    {% if data.sandik_names %}
+        <p style="margin:12px 0 0 0; font-size:13px; color:#7b8794;">
+            Açabileceğiniz {% if data.sandik_names|length > 1 %}sandıklar{% else %}sandık{% endif %}:
+            <strong style="color:#2f3640;">{{ data.sandik_names|join(", ") }}</strong>
+        </p>
+    {% endif %}
+
+    <p style="margin:18px 0 0 0;">
+        <a href="{{ url_for('general_page_bp.home_page', _external=True) }}"
+           style="display:inline-block; padding:11px 20px; background-color:#2c6fbb; color:#ffffff;
+                  text-decoration:none; border-radius:4px; font-size:14px; font-weight:bold;">
+            Siteye git
+        </a>
+    </p>
+{% endblock %}
