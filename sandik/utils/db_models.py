@@ -5,6 +5,7 @@ import os
 from datetime import date, datetime
 from decimal import Decimal
 
+from dateutil.relativedelta import relativedelta
 from flask_login import UserMixin
 from pony.orm import *
 
@@ -191,6 +192,17 @@ class Member(db.Entity):
     piece_of_debts_set = Set('PieceOfDebt')
     preferences = Required(Json, default={"pay_at_beginning_of_month": True})
     composite_key(sandik_ref, web_user_ref)
+
+    def membership_months(self, today=None):
+        """Üyeliğin tamamlanan ay sayısı (sandık kurallarındaki `{uyelik_ay}`).
+
+        15 Eylül'de üye olan, 14 Aralık'ta 2, 15 Aralık'ta 3 aydır. Üyelik tarihi ilerideyse 0'dır.
+        """
+        today = today or date.today()
+        if self.date_of_membership >= today:
+            return 0
+        difference = relativedelta(today, self.date_of_membership)
+        return difference.years * 12 + difference.months
 
     def get_balance(self):
         revenue_contributions_amount = select(
@@ -1295,6 +1307,23 @@ class SandikRule(db.Entity):
     def evaluate_value_formula(self, **kwargs):
         return self.calculate_formula(formula=self.value_formula, **kwargs)
 
+    @classmethod
+    def variables_of_type(cls, rule_type):
+        """Kural türünde kullanılabilecek değişkenler.
+
+        Borç limiti hisse için hesaplanır (aidat ve üyelik süresi bilinir), taksit kuralı yalnızca borç miktarıyla,
+        hisse kuralı hiçbir değişkenle. Başka türde kullanılan değişkenin değeri yoktur ve kural ilk kullanıldığında
+        hata verirdi; bu yüzden kural eklenirken reddedilir (`sandik/utils.py -> add_sandik_rule_to_sandik`).
+        """
+        variable = cls.FORMULA_VARIABLE
+        return {
+            cls.TYPE.MAX_AMOUNT_OF_DEBT: (variable.TOTAL_AMOUNT_OF_CONTRIBUTION_PAID_BY_THE_MEMBER,
+                                          variable.TOTAL_AMOUNT_OF_CONTRIBUTION_PAID_BY_THE_SHARE,
+                                          variable.MEMBERSHIP_MONTHS),
+            cls.TYPE.MAX_NUMBER_OF_INSTALLMENT: (variable.AMOUNT_OF_DEBT,),
+            cls.TYPE.MAX_NUMBER_OF_SHARE: (),
+        }.get(int(rule_type), ())
+
     class TYPE:
         MAX_AMOUNT_OF_DEBT = 1
         MAX_NUMBER_OF_INSTALLMENT = 2
@@ -1319,11 +1348,13 @@ class SandikRule(db.Entity):
         TOTAL_AMOUNT_OF_CONTRIBUTION_PAID_BY_THE_MEMBER = "uye_toplam_aidat"
         TOTAL_AMOUNT_OF_CONTRIBUTION_PAID_BY_THE_SHARE = "hisse_toplam_aidat"
         AMOUNT_OF_DEBT = "borc-miktari"
+        MEMBERSHIP_MONTHS = "uyelik_ay"
 
         strings = {
             TOTAL_AMOUNT_OF_CONTRIBUTION_PAID_BY_THE_MEMBER: "Üyenin ödediği toplam aidat miktarı",
             TOTAL_AMOUNT_OF_CONTRIBUTION_PAID_BY_THE_SHARE: "Hisse için ödenen toplam aidat miktarı",
             AMOUNT_OF_DEBT: "Borç miktarı",
+            MEMBERSHIP_MONTHS: "Üyelik süresi (ay)",
         }
 
         functions = {
@@ -1333,6 +1364,8 @@ class SandikRule(db.Entity):
             TOTAL_AMOUNT_OF_CONTRIBUTION_PAID_BY_THE_SHARE: lambda whose=None,
                                                                    amount=None: whose.total_amount_of_paid_contribution(),
             AMOUNT_OF_DEBT: lambda whose=None, amount=None: amount,
+            MEMBERSHIP_MONTHS: lambda whose=None, amount=None: (
+                whose.member_ref if isinstance(whose, Share) else whose).membership_months(),
         }
 
     class ARITHMETIC_OPERATOR:

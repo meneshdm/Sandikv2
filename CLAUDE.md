@@ -1259,6 +1259,27 @@ olmaması gereken her karakter `FormulaError` (bir `ValueError`) verir.
 - Kuralları sunucudan okumak için PythonAnywhere konsolunda salt okunur bir sorgu yeterlidir (MySQL'de tablo adı
   küçük harf: `sandikrule`). API ile bir konsola komut göndermek için konsolun tarayıcıda bir kez açılmış olması gerekir.
 
+### Değişkenler ve kural türleri
+
+| Değişken | Değeri | Kullanılabildiği kural |
+|---|---|---|
+| `{uye_toplam_aidat}` | `whose.total_amount_of_paid_contribution()` | borç limiti |
+| `{hisse_toplam_aidat}` | aynı | borç limiti |
+| `{uyelik_ay}` | üyeliğin tamamlanan ay sayısı (`Member.membership_months`) | borç limiti |
+| `{borc-miktari}` | istenen borç | taksit sayısı |
+
+- Borç limiti hisse başına hesaplanır (`remaining_debt_balance` → `whose=share`); bu yüzden **`{uye_toplam_aidat}` de
+  hissenin ödediği aidatı verir**, adının aksine üyenin bütün hisselerini toplamaz (eskiden beri böyle; değiştirmek
+  sunucudaki kuralların sonucunu değiştirir). Taksit kuralı yalnızca `amount`, hisse kuralı hiçbir değişken almaz.
+- **Kural türüne ait olmayan değişken kural eklenirken reddedilir** (`SandikRule.variables_of_type`,
+  `sandik/utils.py → check_rule_variables_for_type`, `InvalidRuleFormula`). Eskiden kaydediliyor, değeri olmadığı için
+  kural ilk kullanıldığında 500 veriyordu. Sunucuda zaten kayıtlı kurallar denetlenmez.
+- **`{uyelik_ay}`** (2026-12, kullanıcı istedi): "yeni üye ilk N ay borç alamaz" sandık kuralıdır, borç limiti kuralına
+  koşul olarak yazılır (`{uyelik_ay}<3` → `0`, en üstte). Borç talebi özelliği (PR #77) kendi `wait_months` ayarı
+  yerine bunu kullanır; kural limit üzerinden işlediği için yöneticinin elle verdiği borçta da geçerlidir.
+  Ay, `relativedelta` ile tamamlanan aydır (15 Eylül → 15 Aralık'ta 3; 31 Ocak → 28 Şubat'ta 1); üyelik tarihi
+  ileride ise 0. Testler `tests/test_membership_months.py`.
+
 ## Bağımlılıklar
 
 Sunucu **Python 3.9**'dur: `requirements.txt`teki sürümler 3.9'u destekleyen son sürümlerdir (2026-11'de
