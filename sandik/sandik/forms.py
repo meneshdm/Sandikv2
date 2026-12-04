@@ -1,7 +1,10 @@
 from datetime import datetime
 
+from flask import url_for
+from markupsafe import Markup
+
 from wtforms import StringField, IntegerField, TextAreaField, SubmitField, SelectField, BooleanField, EmailField, \
-    DateField, DecimalField
+    DateField, DecimalField, Label
 from wtforms.validators import NumberRange, Optional, Email, ValidationError
 
 from sandik.auth import db as auth_db
@@ -113,11 +116,26 @@ class UpdateSandikForm(SandikForm):
     type = None
     currency = None
 
+    # Borç talebi özelliği (`sandik/debt_request/`); alan adı `Sandik` sütunuyla aynıdır. Etiket, tanıtım sayfasına
+    # bağlantıyla `__init__`te kurulur (adres ancak istek içinde üretilebilir).
+    is_debt_request_enabled = BooleanField(label="Üyeler borç isteğini siteden gönderebilsin")
+    # Alanlar tanımlanma sırasıyla çizilir: "Kaydet" yeni alanın altında kalsın diye yeniden tanımlanır.
+    submit = SubmitField(label="Kaydet")
+
     def __init__(self, sandik, form_title='Sandık bilgileri formu', *args, **kwargs):
         super().__init__(form_title=form_title, *args, **kwargs)
         self._sandik_currency = sandik.currency
         apply_currency_to_amount_field(self.contribution_amount, sandik.currency,
                                        field_name="Aidat miktarı")
+        self.is_debt_request_enabled.label = Label(
+            self.is_debt_request_enabled.id,
+            Markup('Üyeler borç isteğini siteden gönderebilsin '
+                   '<a href="{}" style="text-decoration: underline;">(Borç talebi nasıl işler?)</a>').format(
+                url_for("intro_page_bp.debt_request_intro_page")))
+
+    def fill_values_with_sandik(self, sandik):
+        super().fill_values_with_sandik(sandik)
+        self.is_debt_request_enabled.data = sandik.is_debt_request_enabled
 
 
 class SandikTypeForm(CustomFlaskForm):

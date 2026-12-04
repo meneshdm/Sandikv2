@@ -57,7 +57,8 @@ def update_sandik_page(sandik_id):
     form = forms.UpdateSandikForm(sandik=g.sandik)
 
     if form.validate_on_submit():
-        form_data = flask_form_to_dict(request_form=request.form, allowed=form, with_empty_fields=True)
+        form_data = flask_form_to_dict(request_form=request.form, allowed=form, with_empty_fields=True,
+                                       boolean_fields=["is_debt_request_enabled"])
         utils.update_sandik(sandik=g.sandik, updated_by=current_user, **form_data)
 
         return redirect(url_for("sandik_page_bp.sandik_detail_page", sandik_id=sandik_id))

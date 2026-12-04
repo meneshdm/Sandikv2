@@ -1,13 +1,20 @@
 {% extends "intro/_layout.html" %}
 
 {#
-  Borç talebi özelliğinin tanıtımı (Muhammed istedi, PR #77). Ayarlar sayfası, "Borç iste" ekranı ve duyuru
+  Borç talebi özelliğinin tanıtımı (Muhammed istedi, PR #77). Sandık bilgilerini güncelleme sayfası, "Borç iste" ekranı ve duyuru
   e-postası buraya bağlantı verir. Kuralların kendisi `sandik/debt_request/utils.py`dedir; burada anlatılan
   davranış değişirse bu sayfa da güncellenmelidir.
 #}
 
 {% block page_title %}Borç talebi nasıl işler?{% endblock %}
 {% block page_description %}Sandık v2'de üyeler borç isteğini siteden gönderir; sistem kasayı ve borç sırasını takip edip yöneticiye kime ne kadar verilebileceğini gösterir.{% endblock %}
+
+{% block intro_css_block %}
+  <style>
+    .dr-facts { margin: 6px 0 0; padding-left: 18px; }
+    .dr-facts li { margin: 3px 0; }
+  </style>
+{% endblock %}
 
 {% block hero_block %}
   <section class="hero hero-sm">
@@ -37,7 +44,7 @@
           <li>
             <span class="step-title">Tutarı yazarsınız</span>
             <span class="step-body">Sistem sandık kurallarına göre isteyebileceğiniz en fazla tutarı o anda
-              gösterir. Bekleyen başka talepleriniz varsa onlar bu tutardan düşülür.</span>
+              gösterir. Kurallara göre şu an borç alamıyorsanız bu da orada yazar.</span>
           </li>
           <li>
             <span class="step-title">Ne zamana lazım olduğunu seçersiniz</span>
@@ -58,7 +65,7 @@
         <div class="note" style="margin-top: 20px;">
           <i class="fa-solid fa-circle-info"></i>
           <div>Birden fazla talep gönderebilir, bekleyen bir talebinizi istediğiniz zaman iptal edebilirsiniz.
-            Başka üyelerin adı ve kasadaki tutar size gösterilmez.</div>
+            Her talep sandık kurallarındaki limite ayrı ayrı bakar. Başka üyelerin adı size gösterilmez.</div>
         </div>
       </div>
     </div>
@@ -73,8 +80,8 @@
       <div class="grid grid-2">
         <div class="card">
           <h3>Resmi borç sırası, yalnızca isteyenler arasında</h3>
-          <p>Talepler sandığın resmi borç sırasına göre dizilir. Sıra yalnızca talep edenler arasında geçerlidir:
-            sırası önde olduğu hâlde borç istemeyen üye kimseyi bekletmez, kendi yeri de değişmez.</p>
+          <p>Talepler sandığın resmi borç sırasına göre dizilir; ekranda görünen sıra, o anda talep edenler
+            arasındaki sıradır. Borç sırasında sizden önde olan biri sonradan talep ederse önce o alır.</p>
         </div>
         <div class="card">
           <h3>Sıradaki talep geçilmez</h3>
@@ -84,9 +91,16 @@
       </div>
       <div class="note warn" style="margin-top: 20px;">
         <i class="fa-solid fa-triangle-exclamation"></i>
-        <div><b>Sıra ve tarih tahmindir, kesin değildir.</b> Tahmin bugünkü kasaya, herkesin aidatını ve
-          taksitini zamanında ödeyeceği varsayımıyla önümüzdeki aylarda gelecek ödemeleri ekler. Ödemeler gecikir,
-          resmi sırada sizden önde biri talep gönderir ya da başka bir borç verilirse sıranız ve tarih değişebilir.</div>
+        <div>
+          <b>Ekranda gördükleriniz tahmindir, söz değildir:</b>
+          <ul class="dr-facts">
+            <li>Sıra ve “para şu ay birikir” bilgisi tahmindir, değişebilir. Tahmin bugünkü kasaya, herkesin aidatını
+              ve taksitini zamanında ödeyeceği varsayımıyla önümüzdeki aylarda gelecek ödemeleri ekler.</li>
+            <li>Herkes borcu bu ekrandan istemez; yönetici doğrudan da borç verebilir.</li>
+            <li>Burada söylenenler sandık ya da yönetici için bir yükümlülük doğurmaz.</li>
+            <li>Borç sırasında sizden önde olan biri sonradan talep ederse önce o alır.</li>
+          </ul>
+        </div>
       </div>
     </div>
   </section>
@@ -101,14 +115,13 @@
         <ol class="steps">
           <li>
             <span class="step-title">Özelliği açar</span>
-            <span class="step-body">Özellik her sandıkta kapalı başlar. Sol menüde <b>Sandık yönetimi → Borç
-              talepleri</b> sayfasının altındaki <b>Ayarlar</b> bölümünden açılır.</span>
+            <span class="step-body">Özellik her sandıkta kapalı başlar. <b>Sandık detayı</b> sayfasında “Sandık
+              bilgileri”nin yanındaki kalem simgesine basılır ve <b>Üyeler borç isteğini siteden gönderebilsin</b>
+              seçeneği işaretlenir.</span>
           </li>
           <li>
             <span class="step-title">Kuralları kontrol eder</span>
-            <span class="step-body">Borç limiti ve taksit sayısı her zamanki <b>sandık kuralları</b>ndan gelir.
-              Yeni üyelerin ilk aylarda borç alamaması istenirse borç limiti kuralına en üstte
-              <code>{uyelik_ay}&lt;3</code> koşuluyla <code>0</code> yazılır.</span>
+            <span class="step-body">Borç limiti ve taksit sayısı her zamanki <b>sandık kuralları</b>ndan gelir.</span>
           </li>
           <li>
             <span class="step-title">“Şimdi verilebilir” listesine bakar</span>
@@ -124,8 +137,7 @@
         </ol>
         <div class="note" style="margin-top: 20px;">
           <i class="fa-solid fa-circle-info"></i>
-          <div>Bir talep için işlenen para çıkışı sonradan silinirse borç geri alınmış sayılır ve talep yeniden
-            beklemeye döner. Bildirimlerin e-postayla da gelmesi için <b>E-posta tercihlerim</b> sayfasındaki
+          <div>Bir talep için işlenen para çıkışı sonradan silinirse talep yeniden bekleyenler arasına döner. Bildirimlerin e-postayla da gelmesi için <b>E-posta tercihlerim</b> sayfasındaki
             “Site bildirimleri” seçeneği açılmalıdır.</div>
         </div>
       </div>

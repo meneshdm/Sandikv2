@@ -35,7 +35,7 @@ def resolved(request: DebtRequest):
     web_user = request.member_ref.web_user_ref
     if not web_user:
         return
-    if request.status == DebtRequest.STATUS.APPROVED:
+    if request.is_given():
         title = "Borç talebiniz karşılandı"
         text = (f"{sandik.name}: {sandik.amount_str(request.amount)} borç hesabınıza gönderildi ve sandığa "
                 f"{request.number_of_installment} taksit olarak işlendi.")

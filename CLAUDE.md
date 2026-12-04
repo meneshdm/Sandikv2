@@ -1412,46 +1412,61 @@ Depo kökündeki `TODO.txt` serbest biçimli yapılacaklar listesidir; bilinen e
 
 Üyeler borç isteğini yöneticiye mesajla yazmak yerine siteden gönderir (tutar → ne zamana lazım → taksit → not);
 yönetici talepler sayfasında kasaya ve sıraya göre öneriyi görür, parayı gönderince "işle" der ve para çıkışı + borç
-sandığa yazılır. Kullanıcılara anlatım: `/borc-talebi-nasil-isler` (`intro/debt_request_page.html`; ayarlar,
+sandığa yazılır. Kullanıcılara anlatım: `/borc-talebi-nasil-isler` (`intro/debt_request_page.html`; sandık ayarları,
 "Borç iste" ekranı ve duyuru e-postası buraya bağlantı verir; davranış değişirse bu sayfa da güncellenmelidir).
 PR #77'deki ilk sürüm Muhammed'in incelemesiyle (2026-12) aşağıdaki hâle getirildi.
 
 - Modül `sandik/debt_request/`: `utils.py` (kurallar, sıra, tahmin), `api.py` (`debt_request_api_bp`, üyenin JSON uçları
-  `/api/sandik/<id>/borc-talebi/durum|kontrol|tahmin|gonder|<id>/iptal`), `page.py` (üye ve yönetici sayfaları),
-  `forms.py` (`CustomFlaskForm`; ortak `utils/parts/form.html` ile çizilir), `requirement.py`
-  (`debt_request_enabled_required`, sandık kapsamında arayan `debt_request_required(of_member=...)`), `db.py`, `notify.py`.
+  `/api/sandik/<id>/borc-talebi/durum|kontrol|tahmin|gonder|<id>/iptal`), `page.py` (üyenin sayfası yalnızca GET;
+  yöneticinin ver/reddet formları), `forms.py` (`CustomFlaskForm`; ortak `utils/parts/form.html` ile çizilir),
+  `requirement.py` (`debt_request_enabled_required`, sandık kapsamında arayan `debt_request_required(of_member=...)` →
+  `g.debt_request`), `db.py`, `notify.py`.
 - Özellik sandık başına açılır: **`Sandik.is_debt_request_enabled`** sütunu (taşıma `0003_borc_talebi`, her sandıkta
-  kapalı başlar; ayrı ayar tablosu yoktur). Yönetici sayfasındaki "Ayarlar" yalnızca bunu değiştirir
-  (`db.set_debt_request_enabled`, `Log` yazar). Kapalıyken üye uçları 404, "Borç iste" sayfası bilgi verir.
+  kapalı başlar; ayrı ayar tablosu yoktur). **Ayar "Sandık bilgilerini güncelle" formundadır** (`UpdateSandikForm`,
+  `update_sandik_page` → `boolean_fields`); oraya sandık detayındaki "Sandık bilgileri"nin kalem simgesinden gidilir,
+  borç talepleri sayfası da bağlantı verir. Kapalıyken üye uçları 404, "Borç iste" sayfası bilgi verir.
+- **Talep gönderme doğrulaması tektir**: sohbet de form görünümü de aynı JSON uçlarına gider; uçlar isteği
+  `DebtRequestForm(meta={"csrf": False})` ile okur (Flask-WTF JSON gövdesini form verisi olarak alır; CSRF global
+  `CSRFProtect` ile `X-CSRFToken` başlığından denetlenir) ve kurallara uygunluğu `utils.check_request`e sorar. Sohbet
+  adım adım ilerlediği için `kontrol`/`tahmin` alanların bir kısmını doğrular (`validate_fields`).
+- **Tutarlar metin olarak alınır ve Türkçe okunur** (`forms.AmountField` → `forms.parse_amount_text`; JS'te aynı kural
+  `parseAmount`): "5.000" → 5000, "5.000,50" → 5000,50; noktadan sonra tam üç rakam varsa nokta binlik ayraçtır.
+  Sayı alanı (`type=number`) kullanılmaz: "5.000" orada 5 oluyordu. Ekran tutarı yazıldığı gibi gönderir, sunucu
+  okuduğunu ("5.000 ₺") geri döndürür ve üyeye öyle gösterilir. Harf içeren tutar alan hatasıdır.
 - **"Yeni üye ilk N ay borç alamaz" ayar değil, kuraldır**: borç limiti kuralına en üstte `{uyelik_ay}<3` → `0`.
-  Limit ve taksit tamamen sandık kurallarından gelir; kural limiti 0 verirse üye talep gönderemez.
-- **Bir üyenin birden çok bekleyen talebi olabilir.** Kuralın verdiği limit hepsi için ortaktır: yeni talepte
-  istenebilecek tutar `limit - bekleyen talepler` (`get_member_overview → available_amount`); sıra planında da aynı
-  üyenin sıradaki talepleri limitten düşülür, sığmayan "limit aşıldı" olur. Taksit sayısı 1 ile kuralın verdiği en
-  fazla sayı arasında serbesttir.
+  Limit ve taksit tamamen sandık kurallarından gelir. Kural limiti 0 verirse üye talep gönderemez ve ekran "Sandık
+  kurallarına göre şu an borç alamıyorsunuz" der (`utils.NO_LIMIT_TEXT`). Kurallar sayfasına bağlantı **yalnızca
+  sandıkta okuma yetkisi olana** verilir (`sandik_rules_page` `read` ister); diğerine yöneticiye sorması söylenir.
+- **Bir üyenin birden çok bekleyen talebi olabilir ve her talep limite ayrı ayrı bakar** (Muhammed istedi):
+  bekleyenlerin toplamı limiti geçebilir, çünkü üye her birinin tarihinde o limite ulaşmış olabilir. Sıra planında
+  da aynı üyenin öndeki talebi verilmiş sayılmaz. Talepten sonra limit düşerse limiti aşan talep "limit aşıldı" olur.
+  Taksit sayısı 1 ile kuralın verdiği en fazla sayı arasında serbesttir.
+- **Durumlar yalnızca bekliyor / reddedildi / iptal edildi**dir; "verildi"yi `money_transaction_ref` gösterir
+  (`DebtRequest.is_given()`, `is_waiting()`, `status_str()`). O para işlemi silinirse (borç geri alındı) Pony bağı
+  kendiliğinden boşaltır ve talep yeniden bekleyenler arasına döner; `transaction/` modülü borç talebini bilmez.
 - Borç türü (planlı/acil) **yoktur** (kullanıcı kaldırttı); bütün talepler tek sıradadır.
 - Sıra kuralı (`utils.py` başındaki açıklama): talep geldiği an değerlendirilir; resmi borç sırası
   (`get_borrowing_priority`) **yalnızca talep edenler arasında** önceliği belirler; sıradaki talebe kasa yetmiyorsa
-  arkasındakiler onu geçemez. Yönetici kartında üyenin resmi sıradaki yeri "N / toplam hisse" olarak görünür.
+  arkasındakiler onu geçemez. Borç sırasında önde olan biri sonradan talep ederse önce o alır. Yönetici kartında
+  üyenin resmi sıradaki yeri "N / toplam hisse" olarak görünür.
 - Kasa tahmini (`cash_forecast`): bugünkü kasa + gelecek aylarda vadesi gelecek ödenmemiş taksitler + aidatlar
   (henüz oluşmamış aidatlar aktif hisse × üyenin aylık aidatı). Vadesi geçmiş borçlar ve onaylanacak yeni borçların
-  taksitleri sayılmaz. Her talep için önündekilerle birlikte gereken toplamın hangi ay biriktiği bulunur ve
-  "ne zamana lazım" tarihiyle karşılaştırılır. Üye de göndermeden önce aynı hesabı görür (`preview_for_member`,
-  veritabanına yazmayan `HypotheticalRequest`). **Üyeye her yerde bunun tahmin olduğu yazılır.**
-- Üye ekranı (`member_page.html`) iki görünümlüdür: **sohbet** ya da **form**; seçim
-  `localStorage["sandikv2-borc-iste-gorunum"]`te durur. Form bu sayfaya POST edilir, tahmin alanlar değiştikçe `tahmin`
-  ucundan canlı güncellenir. "Bekleyen talepleriniz" listesi ortaktır, dakikada bir yenilenir. Bağlantı kurulamazsa
-  "Bağlantı kurulamadı" + "Tekrar dene" çıkar. Metinler "siz" diliyledir.
-- **Tutarlar metin olarak alınır ve Türkçe okunur** (`utils.parse_amount_text`; JS'te aynı kural `parseAmount`):
-  "5.000" → 5000, "5.000,50" → 5000,50; noktadan sonra tam üç rakam varsa nokta binlik ayraçtır. Sayı alanı
-  (`type=number`) kullanılmaz: "5.000" orada 5 oluyordu. Harf içeren tutar ekranda ve sunucuda reddedilir.
+  taksitleri sayılmaz. Üye de göndermeden önce aynı hesabı görür (`preview_for_member`, veritabanına yazmayan
+  `HypotheticalRequest`).
+- **Tahminin göründüğü yerde dört not her zaman yazar** (Muhammed istedi; ekranda `#dr-facts`, tanıtım sayfasında da):
+  sıra ve "para şu ay birikir" tahmindir, değişebilir; herkes borcu bu ekrandan istemez, yönetici doğrudan da borç
+  verebilir; burada söylenenler sandık ya da yönetici için yükümlülük doğurmaz; borç sırasında sizden önde olan biri
+  sonradan talep ederse önce o alır.
+- Üye ekranı (`member_page.html`) **her zaman sohbetle açılır**, düğmeyle form görünümüne geçilir (seçim
+  saklanmaz). Form `DebtRequestForm` ile çizilir ama `gonder` ucuna JSON olarak gider; tahmin alanlar değiştikçe
+  `tahmin` ucundan canlı güncellenir. "Bekleyen talepleriniz" listesi ortaktır (her talep için iptal, başlıkta "Yeni
+  talep" düğmesi), dakikada bir yenilenir. Bağlantı kurulamazsa ya da cevap JSON değilse (ör. CSRF 400 sayfası)
+  "Bağlantı kurulamadı" + "Tekrar dene" çıkar. Metinler "siz" diliyledir. Kasadaki tutar ve önündeki taleplerin
+  toplamı üyeye görünebilir (Muhammed: sorun değil); başka üyelerin adı görünmez.
 - Onay, yöneticinin elle para çıkışı girdiği sayfadaki doğrulamayı (`validate_money_transaction_for_expense`) ve
-  `add_money_transaction`ı kullanır; ayrı bir borç yazma yolu yoktur. O para işlemi sonradan silinirse (borç geri
-  alındı) talep yeniden beklemeye döner: çağrı `transaction/utils.py → remove_money_transaction`tadır
-  (`transaction/db.py` borç talebini bilmez).
-- Üyeye başka üyelerin adı ve kasadaki tutar gösterilmez; yalnızca sırası, önündeki taleplerin toplamı ve tahmin.
+  `add_money_transaction`ı kullanır; ayrı bir borç yazma yolu yoktur.
 - Bildirim yalnızca site bildirimidir (`create_notification`): yöneticilere yeni talep, üyeye sonuç. E-posta, alıcı
   "Site bildirimleri" tercihini açtıysa bildirimle birlikte **e-posta kuyruğundan** gider; ayrıca e-posta gönderilmez.
 - Duyuru `borc_talebi` anahtarıyla `isleyen_sandik_baskanlari` kitlesine gider (son gün 2027-02-28); başkanı olduğu
   bütün sandıklarda özelliği açmış olan atlanır. Testler: `tests/test_debt_request.py` (iş mantığı),
-  `tests/test_debt_request_pages.py` (yetki, CSRF, sayfa ve JSON uçları, form, tanıtım sayfası).
+  `tests/test_debt_request_pages.py` (yetki, CSRF, JSON uçları, sandık ayarı, tanıtım sayfası).

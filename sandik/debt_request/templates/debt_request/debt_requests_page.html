@@ -99,7 +99,7 @@
     {% if not g.sandik.is_debt_request_enabled %}
     <div class="alert alert-info">
       Borç talebi bu sandıkta kapalı; üyeler "Borç iste" menüsünü görmüyor.
-      {% if g.can_admin %}Aşağıdaki <b>Ayarlar</b> bölümünden açabilirsiniz.{% endif %}
+      {% if g.can_write %}<a class="dr-help-link" href="{{ url_for('sandik_page_bp.update_sandik_page', sandik_id=g.sandik.id) }}">Sandık bilgilerini güncelle</a> sayfasından açabilirsiniz.{% endif %}
       <a class="dr-help-link" href="{{ url_for('intro_page_bp.debt_request_intro_page') }}">Borç talebi nasıl işler?</a>
     </div>
     {% endif %}
@@ -148,19 +148,11 @@
     </div>
     {% endif %}
 
-    {% if g.can_admin %}
-    <div class="panel panel-default" id="ayarlar">
-      <div class="panel-heading">Ayarlar</div>
-      <div class="panel-body">
-        {% with form = g.settings_form, errors = [] %}{% include 'utils/parts/form.html' %}{% endwith %}
-        <p class="text-muted text-xs m-b-none">
-          Borç limiti ve taksit sayısı her zamanki gibi <b>Sandık kuralları</b>ndan gelir. Yeni üyelerin ilk aylarda
-          borç alamaması da bir kuraldır: borç limiti kuralına en üstte <code>{uyelik_ay}&lt;3</code> koşuluyla
-          <code>0</code> yazılır.
-          <a class="dr-help-link" href="{{ url_for('intro_page_bp.debt_request_intro_page') }}">Borç talebi nasıl işler?</a>
-        </p>
-      </div>
-    </div>
-    {% endif %}
+    <p class="text-muted text-xs">
+      Borç limiti ve taksit sayısı her zamanki gibi <b>Sandık kuralları</b>ndan gelir. Yeni üyelerin ilk aylarda borç
+      alamaması da bir kuraldır: borç limiti kuralına en üstte <code>{uyelik_ay}&lt;3</code> koşuluyla <code>0</code>
+      yazılır. Özellik {% if g.can_write %}<a class="dr-help-link" href="{{ url_for('sandik_page_bp.update_sandik_page', sandik_id=g.sandik.id) }}">Sandık bilgilerini güncelle</a>{% else %}<b>Sandık bilgilerini güncelle</b>{% endif %} sayfasından açılıp kapatılır.
+      <a class="dr-help-link" href="{{ url_for('intro_page_bp.debt_request_intro_page') }}">Borç talebi nasıl işler?</a>
+    </p>
   </div>
 {% endblock %}

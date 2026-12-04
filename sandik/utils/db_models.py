@@ -810,11 +810,9 @@ class Log(db.Entity):
         class DEBT_REQUEST:
             first, last = 1800, 1899
             CREATE = first + 1
-            UPDATE_SETTINGS = first + 2
-            APPROVE = first + 11
+            APPROVE = first + 11  # borç verildi: para çıkışı işlendi, talebe bağlandı
             REJECT = first + 12
             CANCEL = first + 13
-            REOPEN = first + 14  # onaylandığı para işlemi silindi, talep yeniden beklemede
 
         class LOG_LEVEL:
             first, last = 10000, 10099
@@ -891,7 +889,8 @@ class Sandik(db.Entity):
 
     def waiting_debt_requests_count(self):
         return select(r for r in DebtRequest
-                      if r.member_ref.sandik_ref == self and r.status == DebtRequest.STATUS.WAITING).count()
+                      if r.member_ref.sandik_ref == self and r.status == DebtRequest.STATUS.WAITING
+                      and r.money_transaction_ref is None).count()
 
     def get_shares(self, all_shares=False, is_active=True):
         if all_shares:
@@ -1568,25 +1567,32 @@ class DebtRequest(db.Entity):
     resolved_time = Optional(datetime)
     resolved_by_ref = Optional(WebUser, reverse='resolved_debt_requests_set')
     resolution_note = Optional(str, 500)
+    # Talebi karşılayan para çıkışı. **Doluysa talep verilmiştir**; ayrı bir "verildi" durumu yoktur. Para işlemi
+    # silinirse Pony bu alanı kendiliğinden boşaltır ve talep yeniden bekler (Muhammed istedi, PR #77: böylece
+    # `transaction` modülü borç talebini bilmek zorunda kalmaz). `resolved_*` alanları bekleyen talepte anlamsızdır.
     money_transaction_ref = Optional(MoneyTransaction)
 
     class STATUS:
-        WAITING = 1
-        APPROVED = 2  # borç verildi ve sandığa işlendi
+        WAITING = 1  # bekliyor; `money_transaction_ref` doluysa verildi
         REJECTED = 3
         CANCELLED = 4  # üye vazgeçti
 
-        strings = {WAITING: "Bekliyor", APPROVED: "Verildi", REJECTED: "Reddedildi", CANCELLED: "İptal edildi"}
+        strings = {WAITING: "Bekliyor", REJECTED: "Reddedildi", CANCELLED: "İptal edildi"}
+
+    GIVEN_STR = "Verildi"
 
     @property
     def sandik_ref(self):
         return self.member_ref.sandik_ref
 
-    def status_str(self):
-        return self.STATUS.strings.get(self.status, "?")
+    def is_given(self):
+        return self.money_transaction_ref is not None
 
     def is_waiting(self):
-        return self.status == self.STATUS.WAITING
+        return self.status == self.STATUS.WAITING and not self.is_given()
+
+    def status_str(self):
+        return self.GIVEN_STR if self.is_given() else self.STATUS.strings.get(self.status, "?")
 
 
 # Bağlantı hedefi tek yerden üretilir: `db.bind()` ile taşımaların farklı veritabanına bakması,

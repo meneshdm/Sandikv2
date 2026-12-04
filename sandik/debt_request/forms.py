@@ -1,19 +1,72 @@
-"""Borç talebi formları (`CustomFlaskForm`, ortak `utils/parts/form.html` ile çizilir).
+"""Borç talebi formları (`CustomFlaskForm`; sayfada ortak `utils/parts/form.html` ile çizilir).
 
-Kurallara uygunluk (limit, taksit, tarih) formda değil `utils.check_request`te denetlenir: aynı kurallar sohbet
-ekranının JSON uçlarında da geçerlidir, iki yerde ayrı yazılmasın diye.
+Talep gönderme doğrulaması tek yerdedir (Muhammed istedi, PR #77): sohbet de form görünümü de aynı JSON uçlarına
+gider, uçlar isteği `DebtRequestForm` ile okur (Flask-WTF JSON gövdesini de form verisi olarak alır) ve kurallara
+uygunluğu `utils.check_request`e sorar. Sohbet adım adım ilerlediği için uçlar alanların bir kısmını doğrular
+(`validate_fields`).
 """
-from wtforms import BooleanField, DateField, IntegerField, StringField, SubmitField
-from wtforms.validators import Length, NumberRange, Optional, ValidationError
+from decimal import Decimal, InvalidOperation
 
-from sandik.debt_request import utils
+from wtforms import DateField, IntegerField, StringField, SubmitField
+from wtforms.validators import Length, NumberRange, Optional
+
 from sandik.utils.forms import CustomFlaskForm, input_required_validator
+
+AMOUNT_FORMAT_ERROR = "Tutar yalnızca rakamlardan oluşmalı (ör. 5.000 ya da 5000)."
+
+
+def parse_amount_text(text):
+    """Kullanıcının yazdığı tutarı okur; Türkçe yazımı da anlar. Okunamazsa `None`.
+
+    "5.000" -> 5000 (binlik ayraç), "5.000,50" -> 5000.50, "1,5" -> 1.5, "1500.5" -> 1500.5, "5 000 ₺" -> 5000.
+    Muhammed fark etti (PR #77): eskiden "5.000" 5 diye okunuyordu. Noktadan sonra **tam üç rakam** geliyorsa nokta
+    binlik ayraçtır. Ekrandaki JS (`parseAmount`) aynı kuralı uygular; biri değişirse diğeri de değişmelidir.
+    """
+    if text is None:
+        return None
+    text = str(text).strip().replace(" ", "").replace(" ", "")
+    for symbol in ("₺", "$", "€", "TL", "tl", "gr"):
+        text = text.replace(symbol, "")
+    if not text or not all(ch.isdigit() or ch in ".," for ch in text):
+        return None
+    if "," in text:  # virgül varsa ondalıktır, noktalar binlik ayraç
+        if text.count(",") > 1:
+            return None
+        text = text.replace(".", "").replace(",", ".")
+    elif text.count(".") > 1 or (text.count(".") == 1 and len(text.split(".")[1]) == 3):
+        text = text.replace(".", "")
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        return None
+    return value if value.is_finite() else None
+
+
+class AmountField(StringField):
+    """Türkçe yazılmış tutarı `Decimal` olarak okuyan metin alanı.
+
+    Sayı alanı (`type=number`) kullanılmaz: tarayıcı "5.000"ı 5 okuyor, harf yazılınca da değeri boş gönderip
+    üyeye hiçbir şey söylemiyordu (PR #77). Okunamayan tutar alan hatası olur.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Ortak `utils/parts/form.html` alanı türünün adına göre çizer; bu alan bir metin kutusudur
+        self.type = "StringField"
+
+    def process_formdata(self, valuelist):
+        self.data = None
+        if valuelist and str(valuelist[0]).strip():
+            self.data = parse_amount_text(valuelist[0])
+            if self.data is None:
+                raise ValueError(AMOUNT_FORMAT_ERROR)
+
+    def _value(self):
+        return self.raw_data[0] if self.raw_data else ("" if self.data is None else str(self.data))
 
 
 class DebtRequestForm(CustomFlaskForm):
-    # Sayı alanı (`type=number`) değil metin: "5.000" gibi Türkçe yazım tarayıcıda 5 diye okunuyordu (PR #77).
-    # Tutar `utils.parse_amount_text` ile okunur; telefonda rakam klavyesi `inputmode=decimal` ile açılır.
-    amount = StringField(
+    amount = AmountField(
         label="Ne kadar lazım?",
         validators=[input_required_validator("Tutar")],
         render_kw={"inputmode": "decimal", "autocomplete": "off", "placeholder": "Ör. 5.000"},
@@ -38,21 +91,14 @@ class DebtRequestForm(CustomFlaskForm):
     def __init__(self, form_title="Borç talebi", *args, **kwargs):
         super().__init__(form_title=form_title, form_id="debt-request-form", *args, **kwargs)
 
-    def validate_amount(self, field):
-        if utils.parse_amount_text(field.data) is None:
-            raise ValidationError("Tutar yalnızca rakamlardan oluşmalı (ör. 5.000 ya da 5000).")
-
-    def amount_value(self):
-        return utils.parse_amount_text(self.amount.data)
-
-
-class DebtRequestSettingsForm(CustomFlaskForm):
-    # Alan adı `Sandik` sütunuyla aynıdır (CLAUDE.md: form alan adları entity sütun adlarıyla birebir aynı olmalı)
-    is_debt_request_enabled = BooleanField(label="Üyeler sitede borç talebi gönderebilsin")
-    submit = SubmitField(label="Kaydet")
-
-    def __init__(self, form_title="Ayarlar", *args, **kwargs):
-        super().__init__(form_title=form_title, form_id="debt-request-settings-form", *args, **kwargs)
+    def validate_fields(self, *names):
+        """Yalnızca verilen alanları doğrular; hata metinlerinin listesini döndürür (boşsa geçerli)."""
+        errors = []
+        for name in names:
+            field = self[name]
+            if not field.validate(self):
+                errors += [e if e.endswith(".") else e + "." for e in field.errors]
+        return errors
 
 
 class RejectDebtRequestForm(CustomFlaskForm):

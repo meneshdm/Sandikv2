@@ -5,8 +5,9 @@ from decimal import Decimal
 import pytest
 from pony.orm import db_session, flush
 
-from sandik.debt_request import db as dr_db, utils
-from sandik.debt_request.exceptions import DebtRequestIsNotWaiting, InvalidDebtRequest
+from sandik.debt_request import db as dr_db, forms, utils
+from sandik.debt_request.exceptions import DebtRequestIsNotWaiting
+from sandik.transaction import utils as transaction_utils
 from sandik.utils import period as period_utils
 from sandik.utils.db_models import DebtRequest, SandikRule
 
@@ -26,8 +27,7 @@ def setup_sandik(enabled=True):
                                value_formula="5", condition_formula="{borc-miktari}<2500", order=1)
     factories.make_sandik_rule(sandik=sandik, created_by=admin, type=SandikRule.TYPE.MAX_NUMBER_OF_INSTALLMENT,
                                value_formula="10", order=2)
-    if enabled:
-        dr_db.set_debt_request_enabled(sandik, updated_by=admin, is_enabled=True)
+    sandik.is_debt_request_enabled = enabled
     return admin, sandik
 
 
@@ -75,7 +75,8 @@ def test_new_member_waiting_period_is_a_rule_and_needed_date_is_checked():
     old = add_member(sandik, admin, paid=Decimal("1000"))
 
     problems, _ = utils.check_request(new, Decimal("400"), SOON, 1)
-    assert problems == ["Sandık kurallarına göre şu an borç alabileceğiniz tutar yok."]
+    assert problems == [utils.NO_LIMIT_TEXT]
+    assert utils.get_member_overview(new)["block_reason"] == utils.NO_LIMIT_TEXT
     assert utils.check_request(old, Decimal("400"), SOON, 1)[0] == []
 
     problems, _ = utils.check_request(old, Decimal("400"), TODAY - timedelta(days=1), 1)
@@ -85,28 +86,28 @@ def test_new_member_waiting_period_is_a_rule_and_needed_date_is_checked():
 
 
 @db_session
-def test_member_can_have_several_waiting_requests_within_one_limit():
-    """Birden çok bekleyen talep olabilir (PR #77); kuralların limiti hepsi için ortaktır."""
+def test_each_waiting_request_is_checked_against_the_limit_on_its_own():
+    """Birden çok bekleyen talep olabilir ve her biri limite ayrı ayrı bakar (Muhammed istedi, PR #77): bekleyenlerin
+    toplamı limiti geçebilir, çünkü üye her birinin tarihinde o limite ulaşmış olabilir."""
     admin, sandik = setup_sandik()
     member = add_member(sandik, admin, paid=Decimal("1000"))  # limit 3.000
-    first = utils.create_request(member, Decimal("1000"), SOON, 5, created_by=member.web_user_ref)
-    second = utils.create_request(member, Decimal("1500"), SOON, 5, created_by=member.web_user_ref)
+    first = utils.create_request(member, Decimal("2500"), SOON, 5, created_by=member.web_user_ref)
+    second = utils.create_request(member, Decimal("3000"), SOON, 5, created_by=member.web_user_ref)
     flush()
 
     overview = utils.get_member_overview(member)
     assert [r["id"] for r in overview["waiting_requests"]] == [first.id, second.id]
-    assert overview["pending_total"] == Decimal("2500") and overview["available_amount"] == Decimal("500")
-    with pytest.raises(InvalidDebtRequest, match="düşüldükten sonra en fazla"):
-        utils.create_request(member, Decimal("600"), SOON, 5, created_by=member.web_user_ref)
-
-    utils.create_request(member, Decimal("500"), SOON, 5, created_by=member.web_user_ref)
-    flush()
-    assert utils.get_member_overview(member)["block_reason"].startswith("Bekleyen talepleriniz borç limitinizin")
+    assert overview["max_amount"] == Decimal("3000") and overview["block_reason"] is None
+    # İkinci talebin sırası hesaplanırken ilki verilmiş sayılmaz: ikisi de sırada, ikisi de limitin içinde
+    states = {i["request"]: i["state"] for i in utils.build_plan(sandik)["items"]}
+    assert utils.ITEM_STATE.OVER_LIMIT not in states.values() and len(states) == 2
+    problems, _ = utils.check_request(member, Decimal("3500"), SOON, 5)
+    assert problems == ["Kurallara göre şu an en fazla 3.000 ₺ isteyebilirsiniz."]
 
 
 @db_session
-def test_member_limit_is_shared_in_the_plan():
-    """Talep gönderildikten sonra limit düşerse aynı üyenin sıradaki talebi "limit aşıldı" olur."""
+def test_request_over_a_lowered_limit_is_marked_in_the_plan():
+    """Talep gönderildikten sonra limit düşerse limiti aşan talep "limit aşıldı" olur, diğeri etkilenmez."""
     admin, sandik = setup_sandik()
     member = add_member(sandik, admin, paid=Decimal("1000"))  # limit 3.000
     add_member(sandik, admin, paid=Decimal("1000"))
@@ -114,10 +115,7 @@ def test_member_limit_is_shared_in_the_plan():
     first = utils.create_request(member, Decimal("2000"), SOON, 5, created_by=member.web_user_ref)
     second = utils.create_request(member, Decimal("1000"), SOON, 5, created_by=member.web_user_ref)
     flush()
-    states = {i["request"]: i["state"] for i in utils.build_plan(sandik)["items"]}
-    assert states == {first: utils.ITEM_STATE.READY, second: utils.ITEM_STATE.READY}
 
-    # Limit 1.500'e düşsün: ilki artık sığmaz, ikincisi sığar
     for rule in sandik.sandik_rules_set.filter(lambda r: r.type == SandikRule.TYPE.MAX_AMOUNT_OF_DEBT):
         rule.value_formula = "{hisse_toplam_aidat}*1.5"
     flush()
@@ -133,7 +131,7 @@ def test_member_limit_is_shared_in_the_plan():
 ])
 def test_amount_text_is_read_the_turkish_way(text, expected):
     """"5.000" eskiden 5 diye okunuyordu (PR #77)."""
-    value = utils.parse_amount_text(text)
+    value = forms.parse_amount_text(text)
     assert value == (Decimal(expected) if expected is not None else None)
 
 
@@ -222,13 +220,20 @@ def test_approve_writes_the_debt_and_closes_the_request():
     money_transaction = utils.approve_request(request, approved_by=admin)
     flush()
 
-    assert request.status == DebtRequest.STATUS.APPROVED
+    # "Verildi" ayrı bir durum değildir: talebi verildi yapan, bağlı para işlemidir (Muhammed istedi, PR #77)
     assert request.money_transaction_ref == money_transaction
+    assert request.is_given() and not request.is_waiting() and request.status_str() == "Verildi"
     debts = list(a.get_unpaid_debts())
     assert len(debts) == 1 and debts[0].amount == Decimal("2000") and debts[0].number_of_installment == 4
     assert sandik.get_final_status() == Decimal("0")
     with pytest.raises(DebtRequestIsNotWaiting):
         utils.approve_request(request, approved_by=admin)
+
+    # Para işlemi silinince (borç geri alındı) Pony bağı boşaltır, talep kendiliğinden yeniden bekler
+    transaction_utils.remove_money_transaction(money_transaction, removed_by=admin)
+    flush()
+    assert request.money_transaction_ref is None and request.is_waiting()
+    assert request in dr_db.get_waiting_requests_of_sandik(sandik)
 
 
 @db_session

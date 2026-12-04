@@ -154,7 +154,6 @@ def test_manager_reminder_announcement_skips_who_already_enabled_it():
 
 def test_debt_request_announcement_goes_to_running_sandik_admins_until_enabled():
     """Borç talebi duyurusu işleyen sandıkların başkanlarına gider (PR #77); özelliği açan atlanır."""
-    from sandik.debt_request import db as dr_db
     manager_email, _ = _setup()
     item = announcement.get("borc_talebi")
     assert item.audience == "isleyen_sandik_baskanlari"
@@ -165,7 +164,7 @@ def test_debt_request_announcement_goes_to_running_sandik_admins_until_enabled()
     with db_session:
         manager = WebUser.get(email_address=manager_email)
         for sandik in manager.get_admin_sandiks():
-            dr_db.set_debt_request_enabled(sandik, updated_by=manager, is_enabled=True)
+            sandik.is_debt_request_enabled = True
     assert run(item)[0]["recipients"] == 0
 
 
