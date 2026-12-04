@@ -192,8 +192,9 @@
         .then(function (data) { $typing.textContent = ""; resolve(data); })
         .catch(function (e) {
           $typing.textContent = "";
+          // Sunucu JSON yerine bir hata sayfası döndürdüyse (ör. CSRF 400) de üyeye aynı şey söylenir
           (onFail || function () {})(e && e.message === "json"
-            ? "Beklenmedik bir hata oluştu. Sayfayı yenileyip tekrar deneyiniz."
+            ? "Bağlantı kurulamadı. Sayfayı yenileyip tekrar deneyiniz."
             : "Bağlantı kurulamadı. İnternet bağlantınızı kontrol edip tekrar deneyiniz.");
         });
     });
