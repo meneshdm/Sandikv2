@@ -75,10 +75,14 @@ def world():
                                                  contribution_amount=Decimal("1000"))
             members.append(member)
         stranger = factories.make_web_user(name="Yabancı", surname="Kişi")
-        dr_db.update_settings(sandik, updated_by=manager, is_enabled=True)
+        dr_db.set_debt_request_enabled(sandik, updated_by=manager, is_enabled=True)
         flush()
         return {"sandik": sandik.id, "manager": manager.id, "a": members[0].web_user_ref.id,
                 "b": members[1].web_user_ref.id, "stranger": stranger.id}
+
+
+def _api(sid, path):
+    return f"/api/sandik/{sid}/borc-talebi/{path}"
 
 
 def test_member_flow_preview_send_and_cancel(app, world):
@@ -86,55 +90,92 @@ def test_member_flow_preview_send_and_cancel(app, world):
     client = _client(app, world["a"])
     token = _token(client, sid)
 
-    status = client.get(f"/sandik/{sid}/borc-iste/durum", base_url=BASE_URL).get_json()
-    assert status["enabled"] and Decimal(status["max_amount"]["value"]) == 3000 and status["waiting_request"] is None
+    status = client.get(_api(sid, "durum"), base_url=BASE_URL).get_json()
+    assert status["enabled"] and Decimal(status["max_amount"]["value"]) == 3000 and status["waiting_requests"] == []
 
-    check = _json(client, f"/sandik/{sid}/borc-iste/kontrol", {"amount": "5000"}, token).get_json()
+    check = _json(client, _api(sid, "kontrol"), {"amount": "5000"}, token).get_json()
     assert not check["result"] and "en fazla" in check["problems"][0]
+    # "5.000" artık 5 değil 5.000 diye okunur; harfli tutar reddedilir
+    assert _json(client, _api(sid, "kontrol"), {"amount": "2.500"}, token).get_json()["amount"]["value"] == "2500"
+    letters = _json(client, _api(sid, "kontrol"), {"amount": "beş bin"}, token).get_json()
+    assert not letters["result"] and "rakam" in letters["problems"][0]
 
-    preview = _json(client, f"/sandik/{sid}/borc-iste/tahmin", {"amount": "1500", "needed_date": SOON},
-                    token).get_json()
+    preview = _json(client, _api(sid, "tahmin"), {"amount": "1500", "needed_date": SOON}, token).get_json()
     assert preview["result"] and preview["preview"]["state"] == "ready"
-    assert preview["preview"]["estimate"]["kind"] == "now"
+    assert preview["preview"]["estimate"]["kind"] == "now" and preview["max_installments"] == 10
 
-    past = _json(client, f"/sandik/{sid}/borc-iste/tahmin",
-                 {"amount": "1500", "needed_date": "2000-01-01"}, token).get_json()
+    past = _json(client, _api(sid, "tahmin"), {"amount": "1500", "needed_date": "2000-01-01"}, token).get_json()
     assert past["problems"] == ["Geçmiş bir tarih seçilemez."]
 
-    sent = _json(client, f"/sandik/{sid}/borc-iste/gonder",
-                 {"amount": "1500", "needed_date": SOON, "number_of_installment": 5, "note": "<b>x</b>"},
+    sent = _json(client, _api(sid, "gonder"),
+                 {"amount": "1500", "needed_date": SOON, "number_of_installment": 7, "note": "<b>x</b>"},
                  token).get_json()
-    assert sent["result"] and sent["request"]["queue_number"] == 1
-    again = _json(client, f"/sandik/{sid}/borc-iste/gonder",
-                  {"amount": "500", "needed_date": SOON, "number_of_installment": 1}, token)
-    assert again.status_code == 400
+    assert sent["result"] and sent["request"]["queue_number"] == 1 and sent["request"]["number_of_installment"] == 7
+    # İkinci talep de gönderilebilir (PR #77); limit ikisi için ortaktır
+    second = _json(client, _api(sid, "gonder"),
+                   {"amount": "500", "needed_date": SOON, "number_of_installment": 1}, token).get_json()
+    assert second["result"]
+    too_much = _json(client, _api(sid, "gonder"),
+                     {"amount": "1500", "needed_date": SOON, "number_of_installment": 1}, token)
+    assert too_much.status_code == 400 and "düşüldükten sonra" in too_much.get_json()["msg"]
+    status = client.get(_api(sid, "durum"), base_url=BASE_URL).get_json()
+    assert len(status["waiting_requests"]) == 2 and Decimal(status["available_amount"]["value"]) == 1000
 
     # Başka üye bu talebi iptal edemez
     other = _client(app, world["b"])
-    assert _json(other, f"/sandik/{sid}/borc-iste/{sent['request']['id']}/iptal", {},
-                 _token(other, sid)).status_code == 404
+    assert _json(other, _api(sid, f"{sent['request']['id']}/iptal"), {}, _token(other, sid)).status_code == 404
 
-    assert _json(client, f"/sandik/{sid}/borc-iste/{sent['request']['id']}/iptal", {}, token).get_json()["result"]
+    assert _json(client, _api(sid, f"{sent['request']['id']}/iptal"), {}, token).get_json()["result"]
     with db_session:
         assert DebtRequest[sent["request"]["id"]].status == DebtRequest.STATUS.CANCELLED
 
 
-def test_json_endpoints_need_csrf_and_membership(app, world):
+def test_member_form_sends_request(app, world):
+    """Form görünümü: `DebtRequestForm` aynı sayfaya gönderilir, Türkçe yazılmış tutar doğru okunur."""
     sid = world["sandik"]
     client = _client(app, world["a"])
-    assert _json(client, f"/sandik/{sid}/borc-iste/gonder",
+    page = client.get(f"/sandik/{sid}/borc-iste", base_url=BASE_URL).get_data(as_text=True)
+    assert 'id="debt-request-form"' in page and 'data-view="chat"' in page and 'data-view="form"' in page
+    token = re.search(r'<meta name="csrf-token" content="([^"]+)"', page).group(1)
+
+    bad = _form(client, f"/sandik/{sid}/borc-iste", token,
+                {"amount": "iki bin", "needed_date": SOON, "number_of_installment": "3"})
+    assert bad.status_code == 200 and "yalnızca rakamlardan" in bad.get_data(as_text=True)
+    over = _form(client, f"/sandik/{sid}/borc-iste", token,
+                 {"amount": "2.000", "needed_date": SOON, "number_of_installment": "11"})
+    assert over.status_code == 200 and "en fazla 10 taksit" in over.get_data(as_text=True)
+
+    ok = _form(client, f"/sandik/{sid}/borc-iste", token,
+               {"amount": "2.000", "needed_date": SOON, "number_of_installment": "3", "note": "Kira"})
+    assert ok.status_code == 302
+    with db_session:
+        request = DebtRequest.select().first()
+        assert request.amount == Decimal("2000") and request.number_of_installment == 3 and request.note == "Kira"
+
+
+def test_json_endpoints_need_csrf_membership_and_enabled_feature(app, world):
+    sid = world["sandik"]
+    client = _client(app, world["a"])
+    assert _json(client, _api(sid, "gonder"),
                  {"amount": "500", "needed_date": SOON, "number_of_installment": 1}).status_code == 400
 
     stranger = _client(app, world["stranger"])
-    assert stranger.get(f"/sandik/{sid}/borc-iste/durum", base_url=BASE_URL).status_code == 403
+    assert stranger.get(_api(sid, "durum"), base_url=BASE_URL).status_code == 403
     # Üye yönetici sayfasını göremez
     assert client.get(f"/sandik/{sid}/borc-talepleri", base_url=BASE_URL).status_code in (302, 403)
+
+    token = _token(client, sid)
+    with db_session:
+        from sandik.utils.db_models import Sandik
+        Sandik[sid].is_debt_request_enabled = False
+    assert _json(client, _api(sid, "gonder"),
+                 {"amount": "500", "needed_date": SOON, "number_of_installment": 1}, token).status_code == 404
 
 
 def test_manager_sees_queue_and_approves(app, world):
     sid = world["sandik"]
     member_client = _client(app, world["a"])
-    sent = _json(member_client, f"/sandik/{sid}/borc-iste/gonder",
+    sent = _json(member_client, _api(sid, "gonder"),
                  {"amount": "2000", "needed_date": SOON, "number_of_installment": 4, "note": "<script>x</script>"},
                  _token(member_client, sid)).get_json()
     request_id = sent["request"]["id"]
@@ -142,6 +183,7 @@ def test_manager_sees_queue_and_approves(app, world):
     manager = _client(app, world["manager"])
     page = manager.get(f"/sandik/{sid}/borc-talepleri", base_url=BASE_URL).get_data(as_text=True)
     assert "Borç alma sırası" in page and "Parayı gönderdim, işle" in page
+    assert f'id="reject-form-{request_id}"' in page  # reddetme formu ortak form.html ile
     assert "<script>x</script>" not in page  # not kaçışlanır
     token = re.search(r'<meta name="csrf-token" content="([^"]+)"', page).group(1)
 
@@ -163,17 +205,30 @@ def test_manager_sees_queue_and_approves(app, world):
         assert DebtRequest[request_id].status == DebtRequest.STATUS.REJECTED
         assert DebtRequest[request_id].resolution_note == "Kasa yok"
 
+    # Başka sandığın talebi bu sandığın adresinden işlenemez
+    assert _form(manager, f"/sandik/{sid}/borc-talepleri/999999/ver", token).status_code == 404
 
-def test_settings_turn_feature_off(app, world):
+
+def test_settings_turn_feature_off_and_on(app, world):
     sid = world["sandik"]
     manager = _client(app, world["manager"])
     page = manager.get(f"/sandik/{sid}/borc-talepleri", base_url=BASE_URL).get_data(as_text=True)
+    assert 'id="debt-request-settings-form"' in page and "borc-talebi-nasil-isler" in page
     token = re.search(r'<meta name="csrf-token" content="([^"]+)"', page).group(1)
-    _form(manager, f"/sandik/{sid}/borc-talepleri/ayarlar", token, {"wait_months": "2"})  # kutu işaretsiz: kapalı
+    _form(manager, f"/sandik/{sid}/borc-talepleri/ayarlar", token, {})  # kutu işaretsiz: kapalı
 
     member = _client(app, world["a"])
-    assert member.get(f"/sandik/{sid}/borc-iste/durum", base_url=BASE_URL).get_json()["enabled"] is False
+    assert member.get(_api(sid, "durum"), base_url=BASE_URL).get_json()["enabled"] is False
+    assert "henüz açılmadı" in member.get(f"/sandik/{sid}/borc-iste", base_url=BASE_URL).get_data(as_text=True)
+
+    _form(manager, f"/sandik/{sid}/borc-talepleri/ayarlar", token, {"is_debt_request_enabled": "y"})
     with db_session:
-        from sandik.utils.db_models import Sandik
-        settings = Sandik[sid].get_debt_request_settings()
-        assert settings.wait_months == 2 and not settings.is_enabled
+        from sandik.utils.db_models import Log, Sandik
+        assert Sandik[sid].is_debt_request_enabled is True
+        assert Log.select(lambda l: l.type == Log.TYPE.DEBT_REQUEST.UPDATE_SETTINGS).count() == 3  # world + 2
+
+
+def test_intro_page_is_public(app):
+    page = app.test_client().get("/borc-talebi-nasil-isler", base_url=BASE_URL)
+    assert page.status_code == 200 and "Borç talebi nasıl işler?" in page.get_data(as_text=True)
+    assert "tahmindir" in page.get_data(as_text=True)

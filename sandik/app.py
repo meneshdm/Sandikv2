@@ -15,6 +15,7 @@ from sandik.auth.page import auth_page_bp
 from sandik.auth.utils import setup_login_manager
 from sandik.backup.download import backup_dw_bp
 from sandik.backup.page import backup_page_bp
+from sandik.debt_request.api import debt_request_api_bp
 from sandik.debt_request.page import debt_request_page_bp
 from sandik.general.api import general_api_bp
 from sandik.general.page import general_page_bp
@@ -84,6 +85,7 @@ def register_blueprints(flask_app: Flask) -> Flask:
     flask_app.register_blueprint(transaction_page_bp, url_prefix="/sandik/<int:sandik_id>/")
     flask_app.register_blueprint(transaction_api_bp, url_prefix="/api/sandik/<int:sandik_id>/")
     flask_app.register_blueprint(debt_request_page_bp, url_prefix="/sandik/<int:sandik_id>/")
+    flask_app.register_blueprint(debt_request_api_bp, url_prefix="/api/sandik/<int:sandik_id>/")
     flask_app.register_blueprint(backup_page_bp, url_prefix="/yedek/")
     flask_app.register_blueprint(backup_dw_bp, url_prefix="/indir/yedek/")
     flask_app.register_blueprint(website_transaction_page_bp, url_prefix="/websitesi-masraflari/")

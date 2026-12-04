@@ -1,0 +1,150 @@
+{% extends "intro/_layout.html" %}
+
+{#
+  Borç talebi özelliğinin tanıtımı (Muhammed istedi, PR #77). Ayarlar sayfası, "Borç iste" ekranı ve duyuru
+  e-postası buraya bağlantı verir. Kuralların kendisi `sandik/debt_request/utils.py`dedir; burada anlatılan
+  davranış değişirse bu sayfa da güncellenmelidir.
+#}
+
+{% block page_title %}Borç talebi nasıl işler?{% endblock %}
+{% block page_description %}Sandık v2'de üyeler borç isteğini siteden gönderir; sistem kasayı ve borç sırasını takip edip yöneticiye kime ne kadar verilebileceğini gösterir.{% endblock %}
+
+{% block hero_block %}
+  <section class="hero hero-sm">
+    <div class="wrap">
+      <span class="eyebrow"><i class="fa-solid fa-hand-holding-dollar"></i> Borç talebi</span>
+      <h1>Borç talebi nasıl işler?</h1>
+      <p class="hero-sub">
+        Borç isteyen üye yöneticiye mesaj yazmak yerine talebini siteden gönderir. Sistem kasadaki parayı ve
+        borç sırasını takip eder, yöneticiye “şu kişiye şu kadar gönderebilirsiniz” der. Para yoksa üyeye
+        sırasını ve paranın tahminen ne zaman birikeceğini gösterir.
+      </p>
+    </div>
+  </section>
+{% endblock %}
+
+{% block intro_content %}
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">Üye</div>
+        <h2>Talep nasıl gönderilir?</h2>
+        <p>Sol menüde sandığın altında <b>Borç iste</b> bağlantısı vardır. Talep ister sohbet gibi adım adım,
+          ister tek bir formla gönderilebilir.</p>
+      </div>
+      <div class="card pad-lg">
+        <ol class="steps">
+          <li>
+            <span class="step-title">Tutarı yazarsınız</span>
+            <span class="step-body">Sistem sandık kurallarına göre isteyebileceğiniz en fazla tutarı o anda
+              gösterir. Bekleyen başka talepleriniz varsa onlar bu tutardan düşülür.</span>
+          </li>
+          <li>
+            <span class="step-title">Ne zamana lazım olduğunu seçersiniz</span>
+            <span class="step-body">Göndermeden önce talep edenler arasında kaçıncı olacağınızı ve paranın o
+              tarihte kasada olup olmayacağını görürsünüz.</span>
+          </li>
+          <li>
+            <span class="step-title">Taksit sayısını seçersiniz</span>
+            <span class="step-body">Kuralların izin verdiği en fazla taksit sayısına kadar istediğiniz sayıyı
+              seçebilirsiniz.</span>
+          </li>
+          <li>
+            <span class="step-title">Yönetici parayı gönderir</span>
+            <span class="step-body">Yöneticiye bildirim gider. Parayı gönderip borcu sandığa işlediğinde size de
+              bildirim gelir. Borç ancak o zaman kesinleşir.</span>
+          </li>
+        </ol>
+        <div class="note" style="margin-top: 20px;">
+          <i class="fa-solid fa-circle-info"></i>
+          <div>Birden fazla talep gönderebilir, bekleyen bir talebinizi istediğiniz zaman iptal edebilirsiniz.
+            Başka üyelerin adı ve kasadaki tutar size gösterilmez.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section soft">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">Sıra</div>
+        <h2>Birden çok kişi isterse kim önce alır?</h2>
+      </div>
+      <div class="grid grid-2">
+        <div class="card">
+          <h3>Resmi borç sırası, yalnızca isteyenler arasında</h3>
+          <p>Talepler sandığın resmi borç sırasına göre dizilir. Sıra yalnızca talep edenler arasında geçerlidir:
+            sırası önde olduğu hâlde borç istemeyen üye kimseyi bekletmez, kendi yeri de değişmez.</p>
+        </div>
+        <div class="card">
+          <h3>Sıradaki talep geçilmez</h3>
+          <p>Sıradaki talebe kasadaki para yetmiyorsa, arkasındaki daha küçük bir talep onun önüne geçemez.
+            Geçebilseydi büyük tutarlı talepler hiç karşılanamazdı.</p>
+        </div>
+      </div>
+      <div class="note warn" style="margin-top: 20px;">
+        <i class="fa-solid fa-triangle-exclamation"></i>
+        <div><b>Sıra ve tarih tahmindir, kesin değildir.</b> Tahmin bugünkü kasaya, herkesin aidatını ve
+          taksitini zamanında ödeyeceği varsayımıyla önümüzdeki aylarda gelecek ödemeleri ekler. Ödemeler gecikir,
+          resmi sırada sizden önde biri talep gönderir ya da başka bir borç verilirse sıranız ve tarih değişebilir.</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">Yönetici</div>
+        <h2>Yönetici ne yapar?</h2>
+      </div>
+      <div class="card pad-lg">
+        <ol class="steps">
+          <li>
+            <span class="step-title">Özelliği açar</span>
+            <span class="step-body">Özellik her sandıkta kapalı başlar. Sol menüde <b>Sandık yönetimi → Borç
+              talepleri</b> sayfasının altındaki <b>Ayarlar</b> bölümünden açılır.</span>
+          </li>
+          <li>
+            <span class="step-title">Kuralları kontrol eder</span>
+            <span class="step-body">Borç limiti ve taksit sayısı her zamanki <b>sandık kuralları</b>ndan gelir.
+              Yeni üyelerin ilk aylarda borç alamaması istenirse borç limiti kuralına en üstte
+              <code>{uyelik_ay}&lt;3</code> koşuluyla <code>0</code> yazılır.</span>
+          </li>
+          <li>
+            <span class="step-title">“Şimdi verilebilir” listesine bakar</span>
+            <span class="step-body">Kasanın karşılayabildiği talepler, üyenin IBAN'ıyla birlikte burada görünür.
+              Bekleyenler için borç sırası ve paranın tahminen ne zaman birikeceği yazar.</span>
+          </li>
+          <li>
+            <span class="step-title">Parayı gönderip işler</span>
+            <span class="step-body">Parayı gönderdikten sonra <b>Parayı gönderdim, işle</b> düğmesine basar:
+              para çıkışı ve taksitler sandığa yazılır, üyeye bildirim gider. Uygun görmediği talebi sebebini
+              yazarak reddedebilir.</span>
+          </li>
+        </ol>
+        <div class="note" style="margin-top: 20px;">
+          <i class="fa-solid fa-circle-info"></i>
+          <div>Bir talep için işlenen para çıkışı sonradan silinirse borç geri alınmış sayılır ve talep yeniden
+            beklemeye döner. Bildirimlerin e-postayla da gelmesi için <b>E-posta tercihlerim</b> sayfasındaki
+            “Site bildirimleri” seçeneği açılmalıdır.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="cta">
+        <h2>Daha fazlası</h2>
+        <div class="actions">
+          <a class="btn btn-primary" href="{{ url_for('intro_page_bp.how_to_use_page') }}">
+            <i class="fa-solid fa-book-open"></i> Nasıl kullanılır?
+          </a>
+          <a class="btn btn-ghost" href="{{ url_for('intro_page_bp.about_page') }}">
+            <i class="fa-solid fa-circle-question"></i> Sandık nedir?
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+{% endblock %}

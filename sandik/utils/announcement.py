@@ -107,7 +107,7 @@ ANNOUNCEMENTS = (
         audience="isleyen_sandik_baskanlari",
         last_day=date(2027, 2, 28),
         # Başkanı olduğu sandıkların hepsinde özelliği zaten açmışsa duyuruya gerek yok
-        skip=lambda web_user: all(s.is_debt_request_enabled() for s in web_user.get_admin_sandiks()),
+        skip=lambda web_user: all(s.is_debt_request_enabled for s in web_user.get_admin_sandiks()),
     ),
 )
 

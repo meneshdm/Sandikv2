@@ -694,7 +694,7 @@ herhangi bir gününde çalıştırılabilir — ama hatırlatmayı **kapatmış
 
 ## Tanıtım sayfaları (`sandik/intro/`)
 
-Giriş yapmadan görülebilen üç sayfa. Yönetim paneli düzenini (`utils/layout.html`) **kullanmazlar**;
+Giriş yapmadan görülebilen dört sayfa. Yönetim paneli düzenini (`utils/layout.html`) **kullanmazlar**;
 kendi başına duran modern bir tanıtım sitesi görünümündeler.
 
 | Yol | Şablon | İş |
@@ -702,6 +702,7 @@ kendi başına duran modern bir tanıtım sitesi görünümündeler.
 | `/tanitim` | `about_page.html` | Sandık sistemi nedir, nasıl işler, kavramlar, sandık türleri |
 | `/nasil-kullanilir` | `how_to_use_page.html` | Üye ve yönetici için adım adım kullanım kılavuzu + SSS |
 | `/istatistikler` | `statistics_page.html` | Sistemin gerçek kullanım rakamları + giriş yapmışa seçtiği sandığın rakamları |
+| `/borc-talebi-nasil-isler` | `debt_request_page.html` | Borç talebi özelliğinin anlatımı (bkz. "Borç talebi") |
 
 - **Ortak kabuk `templates/intro/_layout.html`'dedir**: `<head>`, üst menü, alt bilgi, renk
   değişkenleri ve bütün bileşen stilleri (kart, adım listesi, tablo, not kutusu, SSS akordiyonu,
@@ -900,7 +901,7 @@ ve `auth_layout.html`in `<meta name="description">`ı satın alınan angulr şab
 ### robots.txt ve sitemap
 
 `/robots.txt` ve `/sitemap.xml` `intro/page.py`dedir, içerikleri `intro/utils.py`de. Sitemap'e
-yalnızca üç tanıtım sayfası girer.
+yalnızca dört tanıtım sayfası girer.
 
 **Uygulama bir ana sitenin altına mount edilmişse (`www.myilmaz.tr/sandikv2`) buradaki
 `robots.txt` kimse tarafından okunmaz**: arama motorları bu dosyayı yalnızca alan adının kökünde
@@ -1341,7 +1342,7 @@ olmaması gereken her karakter `FormulaError` (bir `ValueError`) verir.
   `sandik/utils.py → check_rule_variables_for_type`, `InvalidRuleFormula`). Eskiden kaydediliyor, değeri olmadığı için
   kural ilk kullanıldığında 500 veriyordu. Sunucuda zaten kayıtlı kurallar denetlenmez.
 - **`{uyelik_ay}`** (2026-12, kullanıcı istedi): "yeni üye ilk N ay borç alamaz" sandık kuralıdır, borç limiti kuralına
-  koşul olarak yazılır (`{uyelik_ay}<3` → `0`, en üstte). Borç talebi özelliği (PR #77) kendi `wait_months` ayarı
+  koşul olarak yazılır (`{uyelik_ay}<3` → `0`, en üstte). Borç talebi özelliği (PR #77) ayrı bir bekleme ayarı
   yerine bunu kullanır; kural limit üzerinden işlediği için yöneticinin elle verdiği borçta da geçerlidir.
   Ay, `relativedelta` ile tamamlanan aydır (15 Eylül → 15 Aralık'ta 3; 31 Ocak → 28 Şubat'ta 1); üyelik tarihi
   ileride ise 0. Testler `tests/test_membership_months.py`.
@@ -1409,13 +1410,25 @@ Depo kökündeki `TODO.txt` serbest biçimli yapılacaklar listesidir; bilinen e
 
 ## Borç talebi (`/sandik/<id>/borc-iste`, `/sandik/<id>/borc-talepleri`)
 
-Üyeler borç isteğini yöneticiye mesajla yazmak yerine sitedeki butonlu sohbetten gönderir (tutar → ne zamana lazım
-→ taksit → not); yönetici talepler sayfasında kasaya ve sıraya göre öneriyi görür, parayı gönderince "işle" der ve
-para çıkışı + borç sandığa yazılır.
+Üyeler borç isteğini yöneticiye mesajla yazmak yerine siteden gönderir (tutar → ne zamana lazım → taksit → not);
+yönetici talepler sayfasında kasaya ve sıraya göre öneriyi görür, parayı gönderince "işle" der ve para çıkışı + borç
+sandığa yazılır. Kullanıcılara anlatım: `/borc-talebi-nasil-isler` (`intro/debt_request_page.html`; ayarlar,
+"Borç iste" ekranı ve duyuru e-postası buraya bağlantı verir; davranış değişirse bu sayfa da güncellenmelidir).
+PR #77'deki ilk sürüm Muhammed'in incelemesiyle (2026-12) aşağıdaki hâle getirildi.
 
-- Modül `sandik/debt_request/`. Tablolar `DebtRequest`, `DebtRequestSettings` (yeni tablo olduğu için **şema taşıması
-  gerekmez**; ayarlar `Sandik`e sütun eklemek yerine bu yüzden ayrı tablodadır). Ayar kaydı yoksa özellik kapalıdır.
-  Ayarlar: aç/kapa, yeni üyenin borç isteyemeyeceği ay sayısı. Limit ve taksit sandık kurallarından gelir.
+- Modül `sandik/debt_request/`: `utils.py` (kurallar, sıra, tahmin), `api.py` (`debt_request_api_bp`, üyenin JSON uçları
+  `/api/sandik/<id>/borc-talebi/durum|kontrol|tahmin|gonder|<id>/iptal`), `page.py` (üye ve yönetici sayfaları),
+  `forms.py` (`CustomFlaskForm`; ortak `utils/parts/form.html` ile çizilir), `requirement.py`
+  (`debt_request_enabled_required`, sandık kapsamında arayan `debt_request_required(of_member=...)`), `db.py`, `notify.py`.
+- Özellik sandık başına açılır: **`Sandik.is_debt_request_enabled`** sütunu (taşıma `0003_borc_talebi`, her sandıkta
+  kapalı başlar; ayrı ayar tablosu yoktur). Yönetici sayfasındaki "Ayarlar" yalnızca bunu değiştirir
+  (`db.set_debt_request_enabled`, `Log` yazar). Kapalıyken üye uçları 404, "Borç iste" sayfası bilgi verir.
+- **"Yeni üye ilk N ay borç alamaz" ayar değil, kuraldır**: borç limiti kuralına en üstte `{uyelik_ay}<3` → `0`.
+  Limit ve taksit tamamen sandık kurallarından gelir; kural limiti 0 verirse üye talep gönderemez.
+- **Bir üyenin birden çok bekleyen talebi olabilir.** Kuralın verdiği limit hepsi için ortaktır: yeni talepte
+  istenebilecek tutar `limit - bekleyen talepler` (`get_member_overview → available_amount`); sıra planında da aynı
+  üyenin sıradaki talepleri limitten düşülür, sığmayan "limit aşıldı" olur. Taksit sayısı 1 ile kuralın verdiği en
+  fazla sayı arasında serbesttir.
 - Borç türü (planlı/acil) **yoktur** (kullanıcı kaldırttı); bütün talepler tek sıradadır.
 - Sıra kuralı (`utils.py` başındaki açıklama): talep geldiği an değerlendirilir; resmi borç sırası
   (`get_borrowing_priority`) **yalnızca talep edenler arasında** önceliği belirler; sıradaki talebe kasa yetmiyorsa
@@ -1424,12 +1437,21 @@ para çıkışı + borç sandığa yazılır.
   (henüz oluşmamış aidatlar aktif hisse × üyenin aylık aidatı). Vadesi geçmiş borçlar ve onaylanacak yeni borçların
   taksitleri sayılmaz. Her talep için önündekilerle birlikte gereken toplamın hangi ay biriktiği bulunur ve
   "ne zamana lazım" tarihiyle karşılaştırılır. Üye de göndermeden önce aynı hesabı görür (`preview_for_member`,
-  veritabanına yazmayan `HypotheticalRequest`).
+  veritabanına yazmayan `HypotheticalRequest`). **Üyeye her yerde bunun tahmin olduğu yazılır.**
+- Üye ekranı (`member_page.html`) iki görünümlüdür: **sohbet** ya da **form**; seçim
+  `localStorage["sandikv2-borc-iste-gorunum"]`te durur. Form bu sayfaya POST edilir, tahmin alanlar değiştikçe `tahmin`
+  ucundan canlı güncellenir. "Bekleyen talepleriniz" listesi ortaktır, dakikada bir yenilenir. Bağlantı kurulamazsa
+  "Bağlantı kurulamadı" + "Tekrar dene" çıkar. Metinler "siz" diliyledir.
+- **Tutarlar metin olarak alınır ve Türkçe okunur** (`utils.parse_amount_text`; JS'te aynı kural `parseAmount`):
+  "5.000" → 5000, "5.000,50" → 5000,50; noktadan sonra tam üç rakam varsa nokta binlik ayraçtır. Sayı alanı
+  (`type=number`) kullanılmaz: "5.000" orada 5 oluyordu. Harf içeren tutar ekranda ve sunucuda reddedilir.
 - Onay, yöneticinin elle para çıkışı girdiği sayfadaki doğrulamayı (`validate_money_transaction_for_expense`) ve
   `add_money_transaction`ı kullanır; ayrı bir borç yazma yolu yoktur. O para işlemi sonradan silinirse (borç geri
-  alındı) talep yeniden beklemeye döner (`transaction/db.py → delete_money_transaction` içindeki çağrı).
+  alındı) talep yeniden beklemeye döner: çağrı `transaction/utils.py → remove_money_transaction`tadır
+  (`transaction/db.py` borç talebini bilmez).
 - Üyeye başka üyelerin adı ve kasadaki tutar gösterilmez; yalnızca sırası, önündeki taleplerin toplamı ve tahmin.
-- Bildirim: yöneticilere site içi bildirim + (ayarlıysa) e-posta; üyeye sonuç bildirimi. E-posta, hatırlatmalarla aynı
-  valf/test adresine uyar. Özelliğin duyurusu `borc_talebi` anahtarıyla, `sandik_yoneticileri` kitlesine (bütün
-  sandıkların yöneticileri; açmış olan atlanır). Testler: `tests/test_debt_request.py` (iş mantığı),
-  `tests/test_debt_request_pages.py` (yetki, CSRF, sayfa uçları).
+- Bildirim yalnızca site bildirimidir (`create_notification`): yöneticilere yeni talep, üyeye sonuç. E-posta, alıcı
+  "Site bildirimleri" tercihini açtıysa bildirimle birlikte **e-posta kuyruğundan** gider; ayrıca e-posta gönderilmez.
+- Duyuru `borc_talebi` anahtarıyla `isleyen_sandik_baskanlari` kitlesine gider (son gün 2027-02-28); başkanı olduğu
+  bütün sandıklarda özelliği açmış olan atlanır. Testler: `tests/test_debt_request.py` (iş mantığı),
+  `tests/test_debt_request_pages.py` (yetki, CSRF, sayfa ve JSON uçları, form, tanıtım sayfası).

@@ -6,13 +6,13 @@ from pony.orm.core import EntityMeta, flush
 
 from sandik.utils.db_models import Sandik, SandikAuthorityType, SandikRule, SmsPackage, WebUser, BankAccount, Member, \
     MoneyTransaction, BankTransaction, Notification, Share, Contribution, TrustRelationship, SubReceipt, Retracted, \
-    PieceOfDebt, Log, Installment, Debt, WebsiteTransaction, DebtRequestSettings, DebtRequest
+    PieceOfDebt, Log, Installment, Debt, WebsiteTransaction, DebtRequest
 
 # DATABASE_TABLES_TO_BACKUP_WITH_ORDER liste sıralaması önemlidir
 DATABASE_TABLES_TO_BACKUP_WITH_ORDER = [
     Sandik, SandikAuthorityType, SandikRule, SmsPackage, WebUser, BankAccount, Member, MoneyTransaction,
     BankTransaction, Notification, Share, Contribution, TrustRelationship, SubReceipt, Debt, Installment, Retracted,
-    PieceOfDebt, WebsiteTransaction, DebtRequestSettings, DebtRequest, Log
+    PieceOfDebt, WebsiteTransaction, DebtRequest, Log
 ]
 
 INCLUDED_RELATION_SETS = {

@@ -25,7 +25,10 @@
   .dr-req .btns { margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-start; }
   .dr-req details summary { cursor: pointer; list-style: none; }
   .dr-req details summary::-webkit-details-marker { display: none; }
-  .dr-req details form { margin-top: 6px; display: flex; gap: 6px; }
+  .dr-req details.dr-reject { flex: 1 1 100%; }
+  .dr-help-link { color: #2c6fbb; text-decoration: underline; }
+  .dr-req details.dr-reject[open] summary { margin-bottom: 8px; }
+  .dr-req details.dr-reject .form-group { margin-left: 0; margin-right: 0; }
 </style>
 {% endblock %}
 
@@ -80,13 +83,9 @@
          confirm-message="{{ wu.name_surname if wu else '' }} için {{ g.sandik.amount_str(r.amount) }} ({{ r.number_of_installment }} taksit) borç bugünün tarihiyle sandığa işlenecek. Parayı gönderdiniz mi?">
         <i class="fa-solid fa-check"></i> Parayı gönderdim, işle</a>
       {% endif %}
-      <details>
+      <details class="dr-reject">
         <summary class="btn btn-default btn-sm">Reddet</summary>
-        <form method="post" action="{{ url_for('debt_request_page_bp.reject_page', sandik_id=g.sandik.id, request_id=r.id) }}">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <input type="text" name="reason" class="form-control input-sm" maxlength="300" placeholder="Sebep (üyeye gösterilir)">
-          <button type="submit" class="btn btn-danger btn-sm">Reddet</button>
-        </form>
+        {% with form = g.reject_forms[r.id], errors = [] %}{% include 'utils/parts/form.html' %}{% endwith %}
       </details>
     </div>
     {% endif %}
@@ -97,10 +96,11 @@
   {{ macros.page_header(page_info.title) }}
   <div class="wrapper-md">
 
-    {% if not g.settings or not g.settings.is_enabled %}
+    {% if not g.sandik.is_debt_request_enabled %}
     <div class="alert alert-info">
       Borç talebi bu sandıkta kapalı; üyeler "Borç iste" menüsünü görmüyor.
       {% if g.can_admin %}Aşağıdaki <b>Ayarlar</b> bölümünden açabilirsiniz.{% endif %}
+      <a class="dr-help-link" href="{{ url_for('intro_page_bp.debt_request_intro_page') }}">Borç talebi nasıl işler?</a>
     </div>
     {% endif %}
 
@@ -149,22 +149,16 @@
     {% endif %}
 
     {% if g.can_admin %}
-    <div class="panel panel-default">
+    <div class="panel panel-default" id="ayarlar">
       <div class="panel-heading">Ayarlar</div>
       <div class="panel-body">
-        <form method="post" action="{{ url_for('debt_request_page_bp.settings_page', sandik_id=g.sandik.id) }}">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <div class="checkbox"><label>
-            <input type="checkbox" name="is_enabled" {% if g.settings and g.settings.is_enabled %}checked{% endif %}>
-            Üyeler sitede borç talebi gönderebilsin</label></div>
-          <div class="form-group">
-            <label>Yeni üye kaç ay borç isteyemesin</label>
-            <input type="number" min="0" class="form-control" name="wait_months"
-                   value="{{ g.settings.wait_months if g.settings else 3 }}">
-          </div>
-          <p class="text-muted text-xs">Borç limiti ve taksit sayısı her zamanki gibi <b>Sandık kuralları</b>ndan gelir.</p>
-          <button type="submit" class="btn btn-primary">Kaydet</button>
-        </form>
+        {% with form = g.settings_form, errors = [] %}{% include 'utils/parts/form.html' %}{% endwith %}
+        <p class="text-muted text-xs m-b-none">
+          Borç limiti ve taksit sayısı her zamanki gibi <b>Sandık kuralları</b>ndan gelir. Yeni üyelerin ilk aylarda
+          borç alamaması da bir kuraldır: borç limiti kuralına en üstte <code>{uyelik_ay}&lt;3</code> koşuluyla
+          <code>0</code> yazılır.
+          <a class="dr-help-link" href="{{ url_for('intro_page_bp.debt_request_intro_page') }}">Borç talebi nasıl işler?</a>
+        </p>
       </div>
     </div>
     {% endif %}

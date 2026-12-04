@@ -15,7 +15,7 @@
         <tr>
             <td style="padding:14px 16px; font-size:14px; line-height:1.7;">
                 <strong style="font-size:15px;">Üye "Borç iste" ekranından talebini gönderir:</strong><br>
-                ne kadar istediğini, ne zamana lazım olduğunu ve kaç taksit istediğini. Sistem kurallara göre
+                ne kadar istediğini, ne zamana lazım olduğunu ve kaç taksit istediğini (sohbet ya da form ile). Bir üye birden çok talep gönderebilir. Sistem kurallara göre
                 limitini ve taksit sayısını o anda kontrol eder.
                 <br><br>
                 <strong style="font-size:15px;">Size bildirim gelir ve "Borç talepleri" sayfasında görürsünüz:</strong>
@@ -23,7 +23,7 @@
                     <li>kasada para varsa kime ne kadar gönderebileceğinizi (IBAN'ıyla),</li>
                     <li>her talep sahibinin borç alma sırasında kaçıncı olduğunu,</li>
                     <li>para yoksa, istenen tarihte kasada birikip birikmeyeceğini ya da tahminen hangi ay
-                        birikeceğini.</li>
+                        birikeceğini (tahmindir: herkesin zamanında ödediği varsayılır).</li>
                 </ul>
                 Parayı gönderdikten sonra tek tuşla borç ve taksitler sandığa işlenir, üyeye bildirim gider.
             </td>
@@ -34,7 +34,9 @@
         Sıralama sandığın resmi borç sırasına göre yapılır ve yalnızca talep edenler arasında geçerlidir.
         <strong>Bu özellik kapalıdır</strong>; açmak için siteye girip sol menüden
         <em>Sandık yönetimi → Borç talepleri → Ayarlar</em> bölümünde "Üyeler sitede borç talebi gönderebilsin"
-        kutusunu işaretleyiniz.
+        kutusunu işaretleyiniz. Ayrıntılı anlatım:
+        <a href="{{ url_for('intro_page_bp.debt_request_intro_page', _external=True) }}"
+           style="color:#2c6fbb;">Borç talebi nasıl işler?</a>
     </p>
 
     {% if data.sandik_names %}

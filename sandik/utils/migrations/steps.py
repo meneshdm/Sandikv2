@@ -46,4 +46,15 @@ MIGRATIONS = [
             AddColumn("Sandik", "currency", "INTEGER NOT NULL", default="1"),
         ],
     ),
+    Migration(
+        name="0003_borc_talebi",
+        description="Sandıkta borç talebi özelliğinin açık olup olmadığı",
+        operations=[
+            # Var olan bütün sandıklarda özellik kapalı başlar; modeldeki `default=False` ile aynı.
+            AddColumn("Sandik", "is_debt_request_enabled",
+                      column_type={"mysql": "BOOLEAN NOT NULL", "postgres": "BOOLEAN NOT NULL",
+                                   "sqlite": "BOOLEAN NOT NULL"},
+                      default={"mysql": "0", "postgres": "false", "sqlite": "0"}),
+        ],
+    ),
 ]

@@ -3,7 +3,7 @@ from datetime import datetime
 
 from pony.orm import flush, select
 
-from sandik.utils.db_models import DebtRequest, DebtRequestSettings, Log
+from sandik.utils.db_models import DebtRequest, Log
 
 
 def _log(web_user, type, request=None, sandik=None, detail=""):
@@ -26,9 +26,11 @@ def get_requests_of_sandik(sandik):
     return select(r for r in DebtRequest if r.member_ref.sandik_ref == sandik)
 
 
-def get_waiting_request_of_member(member):
+def get_waiting_requests_of_member(member):
+    """Üyenin bekleyen talepleri, gönderilme sırasıyla (bir üyenin birden çok bekleyen talebi olabilir)."""
     return select(r for r in DebtRequest
-                  if r.member_ref == member and r.status == DebtRequest.STATUS.WAITING).first()
+                  if r.member_ref == member and r.status == DebtRequest.STATUS.WAITING).order_by(
+        lambda r: (r.creation_time, r.id))
 
 
 def create_debt_request(member, amount, number_of_installment, needed_date, created_by, note="") -> DebtRequest:
@@ -81,14 +83,11 @@ def reopen_requests_of_deleted_transaction(money_transaction, reopened_by):
                     f"talep yeniden beklemede")
 
 
-def update_settings(sandik, updated_by, **values) -> DebtRequestSettings:
-    settings = sandik.get_debt_request_settings()
-    if settings is None:
-        settings = DebtRequestSettings(sandik_ref=sandik, **values)
-        changed = {key: {"new": str(value)} for key, value in values.items()}
-    else:
-        changed = {key: {"new": str(value), "old": str(getattr(settings, key))}
-                   for key, value in values.items() if getattr(settings, key) != value}
-        settings.set(**values)
-    _log(updated_by, Log.TYPE.DEBT_REQUEST.UPDATE_SETTINGS, sandik=sandik, detail=str(changed))
-    return settings
+def set_debt_request_enabled(sandik, updated_by, is_enabled: bool):
+    """Sandıkta borç talebi özelliğini açar/kapatır (`Sandik.is_debt_request_enabled`)."""
+    if sandik.is_debt_request_enabled != is_enabled:
+        _log(updated_by, Log.TYPE.DEBT_REQUEST.UPDATE_SETTINGS, sandik=sandik,
+             detail=str({"is_debt_request_enabled": {"old": str(sandik.is_debt_request_enabled),
+                                                     "new": str(is_enabled)}}))
+        sandik.is_debt_request_enabled = is_enabled
+    return sandik

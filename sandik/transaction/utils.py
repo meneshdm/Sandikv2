@@ -2,6 +2,7 @@ from datetime import date
 
 from pony.orm import desc, flush  # ponyorm order_by icin lambda string'inde 'desc' fonksiyonu kullaniliyor
 
+from sandik.debt_request import db as debt_request_db
 from sandik.transaction import db
 from sandik.transaction.exceptions import UndefinedRemoveOperation, MaximumDebtAmountExceeded, \
     UndefinedMoneyTransactionValidation, InvalidMoneyTransactionValidation, MaximumInstallmentExceeded, \
@@ -569,6 +570,8 @@ def remove_money_transaction(money_transaction, removed_by):
     for sub_receipt in money_transaction.sub_receipts_set:
         remove_func(sub_receipt=sub_receipt, removed_by=removed_by)
 
+    # Bu işlemle karşılanmış borç talebi varsa borç geri alınmış demektir: talep yeniden beklemeye döner
+    debt_request_db.reopen_requests_of_deleted_transaction(money_transaction, reopened_by=removed_by)
     db.delete_money_transaction(money_transaction=money_transaction, removed_by=removed_by)
 
     # Bir para işlemi silinince ödenmiş olan bazı ödemeler, ödenmemiş durumuna geçebilir.

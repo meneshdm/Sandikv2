@@ -18,7 +18,7 @@ birikir" bulunur ve üyenin istediği tarihle karşılaştırılır.
 """
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Optional
 
 from dateutil.relativedelta import relativedelta
@@ -43,11 +43,6 @@ class ITEM_STATE:
     strings = {READY: "Verilebilir", WAITING_CASH: "Para bekliyor", OVER_LIMIT: "Limit aşıldı"}
 
 
-def months_between(start: date, end: date) -> int:
-    diff = relativedelta(end, start)
-    return diff.years * 12 + diff.months
-
-
 def member_limit(member):
     """Kurallara göre üyenin bugün isteyebileceği en yüksek tutar (kasadan bağımsız)."""
     return member.max_amount_can_borrow(dont_care_sandik_status=True)
@@ -69,42 +64,80 @@ def date_text(value: date) -> str:
 
 
 def get_member_overview(member, today=None):
-    """Sohbetin açılışında üyeye gösterilecek durum: ne isteyebilir, bekleyen talebi var mı?"""
+    """Ekranın açılışında üyeye gösterilecek durum: ne kadar isteyebilir, bekleyen talepleri neler?
+
+    Bir üyenin birden çok bekleyen talebi olabilir (Muhammed istedi, PR #77). Kuralların verdiği limit bütün
+    bekleyen talepler için ortaktır: yeni talepte isteyebileceği tutar `max_amount - pending_total`dır.
+    "Yeni üye ilk N ay borç alamaz" ayrı bir ayar değildir, borç limiti kuralıdır (`{uyelik_ay}<3` -> `0`).
+    """
     today = today or date.today()
     sandik = member.sandik_ref
-    settings = sandik.get_debt_request_settings()
     overview = {
-        "enabled": bool(settings and settings.is_enabled),
+        "enabled": sandik.is_debt_request_enabled,
         "member_name": member.web_user_ref.name if member.web_user_ref else "",
         "currency_symbol": sandik.currency_symbol(),
-        "max_amount": None,
+        "max_amount": None,  # kuralların verdiği limit
+        "pending_total": Decimal(0),  # bekleyen taleplerin toplamı
+        "available_amount": None,  # yeni talepte istenebilecek en fazla tutar
         "block_reason": None,
         "overdue_amount": transaction_utils.sum_of_unpaid_and_due_payments(whose=member),
-        "waiting_request": None,
+        "waiting_requests": [],
         "today": today,
     }
     if not overview["enabled"]:
         return overview
 
+    waiting = list(db.get_waiting_requests_of_member(member))
+    plan = build_plan(sandik) if waiting else None
+    overview["waiting_requests"] = [describe_request_for_member(r, plan=plan) for r in waiting]
+    overview["pending_total"] = sum((r.amount for r in waiting), Decimal(0))
+
     try:
         overview["max_amount"] = member_limit(member)
     except NoValidRuleFound:
         overview["block_reason"] = "Sandığın borç limiti kuralı tanımlı değil; yöneticiye yazınız."
-    if months_between(member.date_of_membership, today) < settings.wait_months:
-        overview["block_reason"] = f"Yeni üyeler ilk {settings.wait_months} ay borç alamıyor."
-    elif overview["max_amount"] is not None and overview["max_amount"] <= 0:
-        overview["block_reason"] = "Kurallara göre şu an borç alabileceğin tutar yok."
+        return overview
 
-    waiting = db.get_waiting_request_of_member(member)
-    if waiting:
-        overview["waiting_request"] = describe_request_for_member(waiting)
+    overview["available_amount"] = max(overview["max_amount"] - overview["pending_total"], Decimal(0))
+    if overview["max_amount"] <= 0:
+        overview["block_reason"] = "Sandık kurallarına göre şu an borç alabileceğiniz tutar yok."
+    elif overview["available_amount"] <= 0:
+        overview["block_reason"] = ("Bekleyen talepleriniz borç limitinizin tamamını kullanıyor. Yeni bir talep "
+                                    "göndermek için önce bunlardan birini iptal edebilirsiniz.")
     return overview
+
+
+def parse_amount_text(text) -> Optional[Decimal]:
+    """Kullanıcının yazdığı tutarı okur; Türkçe yazımı da anlar. Okunamazsa `None`.
+
+    "5.000" -> 5000 (binlik ayraç), "5.000,50" -> 5000.50, "1,5" -> 1.5, "1500.5" -> 1500.5, "5 000 ₺" -> 5000.
+    Muhammed fark etti (PR #77): eskiden "5.000" 5 diye okunuyordu. Noktadan sonra **tam üç rakam** geliyorsa
+    nokta binlik ayraçtır; tarayıcıdaki sayı alanı ise ondalığı her zaman noktayla ve binliksiz gönderir.
+    """
+    if text is None:
+        return None
+    text = str(text).strip().replace(" ", "").replace("\u00a0", "")
+    for symbol in ("₺", "$", "€", "TL", "tl", "gr"):
+        text = text.replace(symbol, "")
+    if not text or not all(ch.isdigit() or ch in ".," for ch in text):
+        return None
+    if "," in text:  # virgül varsa ondalıktır, noktalar binlik ayraç
+        if text.count(",") > 1:
+            return None
+        text = text.replace(".", "").replace(",", ".")
+    elif text.count(".") > 1 or (text.count(".") == 1 and len(text.split(".")[1]) == 3):
+        text = text.replace(".", "")
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        return None
+    return value if value.is_finite() else None
 
 
 def check_needed_date(needed_date, today=None):
     today = today or date.today()
     if needed_date is None:
-        return "Borcun ne zamana lazım olduğunu seçmelisin."
+        return "Borcun ne zamana lazım olduğunu seçiniz."
     if needed_date < today:
         return "Geçmiş bir tarih seçilemez."
     if needed_date > today + relativedelta(months=MAX_NEEDED_MONTHS):
@@ -120,23 +153,25 @@ def check_request(member, amount: Decimal, needed_date: date = None, number_of_i
     """
     sandik = member.sandik_ref
     overview = get_member_overview(member, today=today)
-    info = {"max_amount": overview["max_amount"], "max_installments": None}
+    info = {"max_amount": overview["available_amount"], "max_installments": None}
 
     if not overview["enabled"]:
         return ["Bu sandıkta borç talebi özelliği açık değil."], info
-    if overview["waiting_request"]:
-        return ["Zaten bekleyen bir talebin var. Yenisini göndermek için önce onu iptal etmelisin."], info
     if overview["block_reason"]:
         return [overview["block_reason"]], info
     if amount is None or not amount.is_finite() or amount <= 0:
-        return ["Tutar sıfırdan büyük olmalı."], info
+        return ["Tutar sıfırdan büyük bir sayı olmalı."], info
     if amount % sandik.unit() != 0:
         return [f"Tutar {sandik.amount_str(sandik.unit())} ve katları olmalı."], info
 
     problems = []
-    if amount > overview["max_amount"]:
-        problems.append(f"Kurallara göre şu an en fazla {sandik.amount_str(overview['max_amount'])} "
-                        f"isteyebilirsin.")
+    if amount > overview["available_amount"]:
+        if overview["pending_total"] > 0:
+            problems.append(f"Bekleyen talepleriniz ({sandik.amount_str(overview['pending_total'])}) düşüldükten "
+                            f"sonra en fazla {sandik.amount_str(overview['available_amount'])} isteyebilirsiniz.")
+        else:
+            problems.append(f"Kurallara göre şu an en fazla {sandik.amount_str(overview['max_amount'])} "
+                            f"isteyebilirsiniz.")
     if needed_date is not None or number_of_installment is not None:
         date_problem = check_needed_date(needed_date, today=today)
         if date_problem:
@@ -287,6 +322,8 @@ def build_plan(sandik, hypothetical: Optional[HypotheticalRequest] = None):
     remaining = cash
     blocked = False
     need = Decimal(0)
+    reserved = {}  # üye id -> sırada öndeki kendi taleplerinin toplamı (limit hepsi için ortaktır)
+    limits = {}
     items = []
 
     for number, request in enumerate(requests, start=1):
@@ -299,16 +336,19 @@ def build_plan(sandik, hypothetical: Optional[HypotheticalRequest] = None):
             "ahead_amount": need,
             "estimate": None,
         }
-        try:
-            limit = member_limit(member)
-        except NoValidRuleFound:
-            limit = Decimal(0)
+        if member.id not in limits:
+            try:
+                limits[member.id] = member_limit(member)
+            except NoValidRuleFound:
+                limits[member.id] = Decimal(0)
+        limit = limits[member.id] - reserved.get(member.id, Decimal(0))
 
         if request.amount > limit:
             item["state"] = ITEM_STATE.OVER_LIMIT
-            item["limit"] = limit
+            item["limit"] = max(limit, Decimal(0))
             items.append(item)
             continue
+        reserved[member.id] = reserved.get(member.id, Decimal(0)) + request.amount
 
         available = remaining
         if sandik.is_type_with_trust_relationship():
@@ -355,7 +395,7 @@ def preview_for_member(member, amount, needed_date):
     return _member_view_of_item(sandik, item, len(plan["items"]))
 
 
-def describe_request_for_member(request):
+def describe_request_for_member(request, plan=None):
     """Üyeye gösterilecek talep durumu. Başka üyelerin adı ve kasadaki tutar gösterilmez."""
     sandik = request.sandik_ref
     data = {
@@ -369,7 +409,7 @@ def describe_request_for_member(request):
         "resolution_note": request.resolution_note,
     }
     if request.is_waiting():
-        plan = build_plan(sandik)
+        plan = plan or build_plan(sandik)
         item = next((i for i in plan["items"] if i["request"] == request), None)
         if item:
             data.update(_member_view_of_item(sandik, item, len(plan["items"])))

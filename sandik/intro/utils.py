@@ -356,6 +356,7 @@ def sitemap_urls():
     return [
         (seo.absolute_url(url_for("intro_page_bp.about_page")), "monthly", "1.0"),
         (seo.absolute_url(url_for("intro_page_bp.how_to_use_page")), "monthly", "0.8"),
+        (seo.absolute_url(url_for("intro_page_bp.debt_request_intro_page")), "monthly", "0.6"),
         (seo.absolute_url(url_for("intro_page_bp.statistics_page")), "weekly", "0.6"),
     ]
 

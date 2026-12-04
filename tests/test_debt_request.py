@@ -27,7 +27,7 @@ def setup_sandik(enabled=True):
     factories.make_sandik_rule(sandik=sandik, created_by=admin, type=SandikRule.TYPE.MAX_NUMBER_OF_INSTALLMENT,
                                value_formula="10", order=2)
     if enabled:
-        dr_db.update_settings(sandik, updated_by=admin, is_enabled=True)
+        dr_db.set_debt_request_enabled(sandik, updated_by=admin, is_enabled=True)
     return admin, sandik
 
 
@@ -66,13 +66,17 @@ def test_limit_and_installment_rules_are_checked():
 
 
 @db_session
-def test_new_member_waiting_period_and_needed_date():
+def test_new_member_waiting_period_is_a_rule_and_needed_date_is_checked():
+    """"Yeni üye ilk N ay borç alamaz" ayrı bir ayar değil, `{uyelik_ay}` ile yazılmış borç limiti kuralıdır."""
     admin, sandik = setup_sandik()
+    factories.make_sandik_rule(sandik=sandik, created_by=admin, type=SandikRule.TYPE.MAX_AMOUNT_OF_DEBT,
+                               value_formula="0", condition_formula="{uyelik_ay}<3", order=0)
     new = add_member(sandik, admin, paid=Decimal("1000"), opened=TODAY - timedelta(days=40))
     old = add_member(sandik, admin, paid=Decimal("1000"))
 
     problems, _ = utils.check_request(new, Decimal("400"), SOON, 1)
-    assert problems == ["Yeni üyeler ilk 3 ay borç alamıyor."]
+    assert problems == ["Sandık kurallarına göre şu an borç alabileceğiniz tutar yok."]
+    assert utils.check_request(old, Decimal("400"), SOON, 1)[0] == []
 
     problems, _ = utils.check_request(old, Decimal("400"), TODAY - timedelta(days=1), 1)
     assert problems == ["Geçmiş bir tarih seçilemez."]
@@ -81,13 +85,56 @@ def test_new_member_waiting_period_and_needed_date():
 
 
 @db_session
-def test_only_one_waiting_request_per_member():
+def test_member_can_have_several_waiting_requests_within_one_limit():
+    """Birden çok bekleyen talep olabilir (PR #77); kuralların limiti hepsi için ortaktır."""
     admin, sandik = setup_sandik()
-    member = add_member(sandik, admin, paid=Decimal("1000"))
-    utils.create_request(member, Decimal("500"), SOON, 5, created_by=member.web_user_ref)
+    member = add_member(sandik, admin, paid=Decimal("1000"))  # limit 3.000
+    first = utils.create_request(member, Decimal("1000"), SOON, 5, created_by=member.web_user_ref)
+    second = utils.create_request(member, Decimal("1500"), SOON, 5, created_by=member.web_user_ref)
+    flush()
 
-    with pytest.raises(InvalidDebtRequest):
-        utils.create_request(member, Decimal("500"), SOON, 5, created_by=member.web_user_ref)
+    overview = utils.get_member_overview(member)
+    assert [r["id"] for r in overview["waiting_requests"]] == [first.id, second.id]
+    assert overview["pending_total"] == Decimal("2500") and overview["available_amount"] == Decimal("500")
+    with pytest.raises(InvalidDebtRequest, match="düşüldükten sonra en fazla"):
+        utils.create_request(member, Decimal("600"), SOON, 5, created_by=member.web_user_ref)
+
+    utils.create_request(member, Decimal("500"), SOON, 5, created_by=member.web_user_ref)
+    flush()
+    assert utils.get_member_overview(member)["block_reason"].startswith("Bekleyen talepleriniz borç limitinizin")
+
+
+@db_session
+def test_member_limit_is_shared_in_the_plan():
+    """Talep gönderildikten sonra limit düşerse aynı üyenin sıradaki talebi "limit aşıldı" olur."""
+    admin, sandik = setup_sandik()
+    member = add_member(sandik, admin, paid=Decimal("1000"))  # limit 3.000
+    add_member(sandik, admin, paid=Decimal("1000"))
+    add_member(sandik, admin, paid=Decimal("1000"))  # kasa 3.000
+    first = utils.create_request(member, Decimal("2000"), SOON, 5, created_by=member.web_user_ref)
+    second = utils.create_request(member, Decimal("1000"), SOON, 5, created_by=member.web_user_ref)
+    flush()
+    states = {i["request"]: i["state"] for i in utils.build_plan(sandik)["items"]}
+    assert states == {first: utils.ITEM_STATE.READY, second: utils.ITEM_STATE.READY}
+
+    # Limit 1.500'e düşsün: ilki artık sığmaz, ikincisi sığar
+    for rule in sandik.sandik_rules_set.filter(lambda r: r.type == SandikRule.TYPE.MAX_AMOUNT_OF_DEBT):
+        rule.value_formula = "{hisse_toplam_aidat}*1.5"
+    flush()
+    items = {i["request"]: i for i in utils.build_plan(sandik)["items"]}
+    assert items[first]["state"] == utils.ITEM_STATE.OVER_LIMIT and items[first]["limit"] == Decimal("1500")
+    assert items[second]["state"] == utils.ITEM_STATE.READY
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("5000", "5000"), ("5.000", "5000"), ("5.000,50", "5000.50"), ("1,5", "1.5"), ("1500.5", "1500.5"),
+    ("1.500.000", "1500000"), (" 5 000 ₺ ", "5000"), ("5000.00", "5000.00"),
+    ("beş bin", None), ("5a", None), ("", None), (None, None), ("1,5,0", None), ("-5", None),
+])
+def test_amount_text_is_read_the_turkish_way(text, expected):
+    """"5.000" eskiden 5 diye okunuyordu (PR #77)."""
+    value = utils.parse_amount_text(text)
+    assert value == (Decimal(expected) if expected is not None else None)
 
 
 @db_session
@@ -191,7 +238,7 @@ def test_member_view_hides_other_members():
     b = add_member(sandik, admin, paid=Decimal("1000"), opened=LONG_AGO + timedelta(days=1))
     utils.create_request(a, Decimal("1500"), SOON, 5, created_by=a.web_user_ref)
     req_b = utils.create_request(b, Decimal("1500"), SOON, 5, created_by=b.web_user_ref)
-    utils.approve_request(dr_db.get_waiting_request_of_member(a), approved_by=admin)
+    utils.approve_request(dr_db.get_waiting_requests_of_member(a).first(), approved_by=admin)
     flush()
 
     view = utils.describe_request_for_member(req_b)

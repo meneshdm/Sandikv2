@@ -842,8 +842,9 @@ class Sandik(db.Entity):
     # Sandığın para birimi. `default` şart: yedekten geri yüklemede eski yedeklerde bu anahtar
     # bulunmaz ve `restore_table` yalnızca JSON'daki alanları verir (bkz. backup/db.py).
     currency = Required(int, default=money.Currency.DEFAULT)
-    # Tek elemanlıdır (DebtRequestSettings.sandik_ref unique); Set olması yedekleme kolaylığı içindir.
-    debt_request_settings_set = Set('DebtRequestSettings')
+    # Borç talebi özelliği (`sandik/debt_request/`) bu sandıkta açık mı? Her sandıkta kapalı başlar.
+    # Var olan veritabanlarına `0003_borc_talebi` taşımasıyla eklenir.
+    is_debt_request_enabled = Required(bool, default=False)
 
     class TYPE:
         CLASSIC = 1
@@ -887,14 +888,6 @@ class Sandik(db.Entity):
 
     def get_active_members(self):
         return self.members_set.filter(lambda m: m.is_active)
-
-    def get_debt_request_settings(self):
-        """Borç talebi ayarları; özellik hiç açılmamışsa None."""
-        return self.debt_request_settings_set.select().first()
-
-    def is_debt_request_enabled(self):
-        settings = self.get_debt_request_settings()
-        return bool(settings and settings.is_enabled)
 
     def waiting_debt_requests_count(self):
         return select(r for r in DebtRequest
@@ -1594,19 +1587,6 @@ class DebtRequest(db.Entity):
 
     def is_waiting(self):
         return self.status == self.STATUS.WAITING
-
-
-class DebtRequestSettings(db.Entity):
-    """Sandık başına borç talebi ayarları. Kayıt yoksa özellik o sandıkta **kapalıdır**.
-
-    Ayrı bir tablo olmasının sebebi şema taşıması gerektirmemesidir: Pony eksik tabloyu kendisi oluşturur,
-    `Sandik` tablosuna sütun eklenmez (sütun bu tarafta, `sandik_ref`dedir).
-    """
-    id = PrimaryKey(int, auto=True)
-    sandik_ref = Required(Sandik, unique=True)
-    is_enabled = Required(bool, default=False)
-    # Yeni üyenin borç talep edebilmesi için geçmesi gereken üyelik süresi (ay).
-    wait_months = Required(int, default=3)
 
 
 # Bağlantı hedefi tek yerden üretilir: `db.bind()` ile taşımaların farklı veritabanına bakması,

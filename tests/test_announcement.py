@@ -165,7 +165,7 @@ def test_debt_request_announcement_goes_to_running_sandik_admins_until_enabled()
     with db_session:
         manager = WebUser.get(email_address=manager_email)
         for sandik in manager.get_admin_sandiks():
-            dr_db.update_settings(sandik, updated_by=manager, is_enabled=True)
+            dr_db.set_debt_request_enabled(sandik, updated_by=manager, is_enabled=True)
     assert run(item)[0]["recipients"] == 0
 
 

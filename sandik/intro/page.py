@@ -26,6 +26,11 @@ def how_to_use_page():
                            page_info=LayoutPI(title="Nasıl kullanılır?"))
 
 
+@intro_page_bp.route("/borc-talebi-nasil-isler")
+def debt_request_intro_page():
+    return render_template("intro/debt_request_page.html", page_info=LayoutPI(title="Borç talebi nasıl işler?"))
+
+
 @intro_page_bp.route("/istatistikler")
 def statistics_page():
     # İstatistikler önbelleğe alınır; site yöneticisi "?yenile=1" ile güncel veriyi görebilir.

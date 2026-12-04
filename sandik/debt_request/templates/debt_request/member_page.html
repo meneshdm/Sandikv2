@@ -1,0 +1,615 @@
+{% extends "utils/layout.html" %}
+{% import "utils/parts/macros.html" as macros %}
+
+{#
+  Borç iste. Üye iki görünümden birini seçer (seçim `localStorage["sandikv2-borc-iste-gorunum"]`):
+  * Sohbet: adım adım, düğmeli. `api.py`deki JSON uçlarını çağırır.
+  * Form: `forms.DebtRequestForm`, ortak `utils/parts/form.html` ile çizilir ve bu sayfaya gönderilir; tahmin
+    alanlar değiştikçe aynı `tahmin` ucundan canlı güncellenir.
+  Kararların hepsi sunucuda verilir (bkz. debt_request/utils.py); ekran yalnızca sunucunun cevabını gösterir.
+  Metinler DOM'a `textContent` ile yazılır. Bekleyen talepler listesi iki görünümde ortaktır ve dakikada bir yenilenir.
+#}
+
+{% block css_block %}
+<style>
+  .dr-page { max-width: 680px; margin: 0 auto; }
+  .dr-switch { display: flex; margin-bottom: 12px; }
+  .dr-switch .btn { flex: 1; }
+  .dr-disclaimer { font-size: 12px; color: #7b8794; margin: 0 0 12px; }
+  .dr-disclaimer a { color: #2c6fbb; text-decoration: underline; }
+  .dr-messages { padding: 12px 4px 4px; min-height: 200px; }
+  .dr-row { display: flex; margin-bottom: 10px; }
+  .dr-row.me { justify-content: flex-end; }
+  .dr-avatar { width: 32px; height: 32px; border-radius: 50%; background: #2c6fbb; color: #fff; flex: 0 0 32px;
+               display: flex; align-items: center; justify-content: center; font-size: 14px; margin-right: 8px; }
+  .dr-bubble { max-width: 82%; padding: 9px 13px; border-radius: 16px; line-height: 1.45; font-size: 14px;
+               white-space: pre-line; word-wrap: break-word; }
+  .dr-row.bot .dr-bubble { background: #fff; border: 1px solid #e1e4e8; border-top-left-radius: 4px; color: #2f3640; }
+  .dr-row.me .dr-bubble { background: #2c6fbb; color: #fff; border-top-right-radius: 4px; }
+  .dr-bubble.warn { background: #fff8e6 !important; border-color: #f5d48a !important; }
+  .dr-bubble.err { background: #fdecec !important; border-color: #f3b6b6 !important; }
+  .dr-card { margin-top: 6px; border-top: 1px solid #edf0f2; padding-top: 6px; }
+  .dr-card div { display: flex; justify-content: space-between; gap: 12px; }
+  .dr-card b { white-space: nowrap; }
+  .dr-actions { padding: 6px 4px 14px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .dr-actions .btn { border-radius: 18px; white-space: normal; text-align: left; }
+  .dr-actions .btn small { display: block; opacity: .75; font-size: 11px; }
+  .dr-input { display: flex; gap: 8px; width: 100%; }
+  .dr-input input { flex: 1; border-radius: 18px; min-width: 0; }
+  .dr-input-hint { width: 100%; font-size: 12px; color: #c0392b; padding-left: 8px; min-height: 16px; }
+  .dr-typing { color: #98a6ad; font-size: 12px; padding-left: 44px; height: 18px; }
+  .dr-preview { border-radius: 6px; padding: 10px 12px; font-size: 13.5px; line-height: 1.5; white-space: pre-line;
+                background: #f6f8fa; border: 1px solid #e1e4e8; }
+  .dr-preview.ok { background: #eaf7ee; border-color: #b8e2c4; color: #1e6b34; }
+  .dr-preview.late { background: #fff4e0; border-color: #f5d48a; color: #8a5a00; }
+  .dr-preview.err { background: #fdecec; border-color: #f3b6b6; color: #a12a2a; }
+  .dr-pending .dr-req { border: 1px solid #e1e4e8; border-radius: 6px; padding: 9px 12px; margin-bottom: 8px; background: #fff; }
+  .dr-pending .dr-req-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .dr-pending .dr-req-head b { font-size: 16px; }
+  .dr-pending .dr-req .meta { color: #7b8794; font-size: 12px; }
+  .dr-pending .dr-req .state { font-size: 13px; margin-top: 4px; white-space: pre-line; }
+  .dr-pending .dr-req .btns { margin-top: 6px; display: flex; gap: 8px; }
+  #debt-request-form .form-group { margin-left: 0; margin-right: 0; }
+</style>
+{% endblock %}
+
+{% block content_block %}
+  {{ macros.page_header(page_info.title) }}
+  <div class="wrapper-md">
+    <div class="dr-page">
+      {% if not g.sandik.is_debt_request_enabled %}
+        <div class="alert alert-info">
+          Bu sandıkta borç talebi henüz açılmadı. Borç için sandık yöneticinize doğrudan yazabilirsiniz.
+        </div>
+      {% else %}
+        <div class="btn-group dr-switch" role="group" aria-label="Görünüm">
+          <button type="button" class="btn btn-default" data-view="chat"><i class="fa-regular fa-comments"></i> Sohbetle</button>
+          <button type="button" class="btn btn-default" data-view="form"><i class="fa-regular fa-rectangle-list"></i> Formla</button>
+        </div>
+        <p class="dr-disclaimer">
+          Gösterilen sıra ve tarih <b>tahmindir</b>: herkesin ödemesini zamanında yapacağı varsayılır; ödemeler
+          gecikirse ya da resmi sırada önünüzde biri talep gönderirse değişebilir.
+          <a href="{{ url_for('intro_page_bp.debt_request_intro_page') }}">Borç talebi nasıl işler?</a>
+        </p>
+
+        <div class="dr-pending" id="dr-pending" hidden>
+          <h4 class="m-t-none">Bekleyen talepleriniz</h4>
+          <div id="dr-pending-list"></div>
+        </div>
+
+        <div id="dr-view-chat" hidden>
+          <div class="panel panel-default" style="background:#f6f8fa;">
+            <div class="panel-body" style="padding:8px 12px;">
+              <div class="dr-messages" id="dr-messages" aria-live="polite"></div>
+              <div class="dr-typing" id="dr-typing"></div>
+              <div class="dr-actions" id="dr-actions"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="dr-view-form" hidden {% if g.form.get_all_errors() %}data-has-errors="1"{% endif %}>
+          <div class="panel panel-default">
+            <div class="panel-body">
+              <p class="text-muted" id="dr-form-limits"></p>
+              {% with form = g.form, errors = [] %}{% include 'utils/parts/form.html' %}{% endwith %}
+              <div class="dr-preview" id="dr-form-preview" aria-live="polite">
+                Tutarı ve tarihi yazınca sıranız ve paranın ne zaman birikeceği burada görünür.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <p class="text-muted text-xs text-center">
+          Talebiniz yöneticiye iletilir. Borç, yönetici parayı gönderip sandığa işlediğinde kesinleşir.
+        </p>
+      {% endif %}
+    </div>
+  </div>
+{% endblock %}
+
+{% block js_block %}
+{% if g.sandik.is_debt_request_enabled %}
+<script>
+(function () {
+  "use strict";
+  const STATUS_URL = "{{ url_for('debt_request_api_bp.member_status_api', sandik_id=g.sandik.id) }}";
+  const BASE = STATUS_URL.replace(/\/durum$/, "");
+  const RULES_URL = "{{ url_for('sandik_page_bp.sandik_rules_page', sandik_id=g.sandik.id) }}";
+  const VIEW_KEY = "sandikv2-borc-iste-gorunum";
+  const csrf = document.querySelector('meta[name="csrf-token"]').content;
+  const $messages = document.getElementById("dr-messages");
+  const $actions = document.getElementById("dr-actions");
+  const $typing = document.getElementById("dr-typing");
+
+  let status = null;
+  let draft = {};
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+
+  /* ---------- tutar okuma (sunucudaki utils.parse_amount_text ile aynı kural) ---------- */
+
+  // "5.000" -> "5000", "5.000,50" -> "5000.50", "1,5" -> "1.5"; okunamazsa null.
+  // Noktadan sonra tam üç rakam varsa nokta binlik ayraçtır.
+  function parseAmount(text) {
+    let t = String(text || "").replace(/[\s ]/g, "").replace(/₺|\$|€|TL|tl|gr/g, "");
+    if (!t || !/^[0-9.,]+$/.test(t)) return null;
+    if (t.indexOf(",") >= 0) {
+      if ((t.match(/,/g) || []).length > 1) return null;
+      t = t.replace(/\./g, "").replace(",", ".");
+    } else {
+      const dots = (t.match(/\./g) || []).length;
+      if (dots > 1 || (dots === 1 && t.split(".")[1].length === 3)) t = t.replace(/\./g, "");
+    }
+    if (!/^\d+(\.\d+)?$/.test(t) && !/^\d*\.\d+$/.test(t)) return null;
+    return t;
+  }
+  function amountProblem(text) {
+    if (!String(text || "").trim()) return "Tutarı yazınız.";
+    if (/[a-zA-ZçğıöşüÇĞİÖŞÜ]/.test(String(text).replace(/TL|tl|gr/g, ""))) return "Tutar yalnızca rakamlardan oluşmalı (ör. 5.000 ya da 5000).";
+    const v = parseAmount(text);
+    if (v === null) return "Tutar okunamadı. Ör. 5.000 ya da 5000 yazınız.";
+    if (parseFloat(v) <= 0) return "Tutar sıfırdan büyük olmalı.";
+    return null;
+  }
+
+  /* ---------- sunucu ---------- */
+
+  // Bağlantı kurulamazsa (ya da sunucu JSON dönmezse) `onFail` çağrılır, söz hiç çözülmez.
+  function api(path, body, onFail) {
+    $typing.textContent = "yazıyor…";
+    const opts = body === undefined ? {} : {
+      method: "POST", body: JSON.stringify(body),
+      headers: {"Content-Type": "application/json", "X-CSRFToken": csrf}
+    };
+    return new Promise(function (resolve) {
+      fetch(BASE + path, Object.assign({credentials: "same-origin"}, opts))
+        .then(function (r) {
+          return r.json().catch(function () { throw new Error("json"); });
+        })
+        .then(function (data) { $typing.textContent = ""; resolve(data); })
+        .catch(function (e) {
+          $typing.textContent = "";
+          (onFail || function () {})(e && e.message === "json"
+            ? "Beklenmedik bir hata oluştu. Sayfayı yenileyip tekrar deneyiniz."
+            : "Bağlantı kurulamadı. İnternet bağlantınızı kontrol edip tekrar deneyiniz.");
+        });
+    });
+  }
+
+  // Sohbette: hatayı söyle, "Tekrar dene" ile aynı adımı yinele
+  function chatFail(retry) {
+    return function (message) {
+      say(message, {kind: "err"});
+      offer([{label: "Tekrar dene", cls: "btn-primary", echo: false, onClick: retry}]);
+    };
+  }
+
+  /* ---------- bekleyen talepler (iki görünümde ortak) ---------- */
+
+  function stateText(req) {
+    if (req.state === "ready") return "Kasada bu talep için yeterli para var. Yönetici parayı gönderdiğinde size bildirim gelecek.";
+    if (req.state === "over_limit") return "Talebiniz şu anki borç limitinizin üstünde kaldı. Yönetici sizinle iletişime geçebilir ya da talebi iptal edip daha düşük bir tutar isteyebilirsiniz.";
+    if (req.state === "waiting_cash") {
+      return "Kasada şu an yeterli para yok. Sıranız: " + req.queue_number + " / " + req.waiting_count +
+        (req.ahead_count > 0 ? " (önünüzdeki " + req.ahead_count + " talebin toplamı " + req.ahead_amount + ")" : "") +
+        "\n" + estimateLine(req.estimate, req.needed_date) + " (tahmini)";
+    }
+    return "";
+  }
+
+  function renderPending() {
+    const list = document.getElementById("dr-pending-list");
+    list.innerHTML = "";
+    const reqs = (status && status.waiting_requests) || [];
+    document.getElementById("dr-pending").hidden = reqs.length === 0;
+    reqs.forEach(function (req) {
+      const box = el("div", "dr-req");
+      const head = el("div", "dr-req-head");
+      head.appendChild(el("b", null, req.amount));
+      head.appendChild(el("span", "meta", req.number_of_installment + " taksit · " + req.needed_date + " tarihine"));
+      box.appendChild(head);
+      box.appendChild(el("div", "meta", "Gönderilme: " + req.creation_time));
+      box.appendChild(el("div", "state", stateText(req)));
+      const btns = el("div", "btns");
+      const cancelBtn = el("button", "btn btn-xs btn-default", "Talebi iptal et");
+      cancelBtn.type = "button";
+      cancelBtn.addEventListener("click", function () { cancelRequest(req, cancelBtn); });
+      btns.appendChild(cancelBtn);
+      box.appendChild(btns);
+      list.appendChild(box);
+    });
+  }
+
+  function refreshStatus(onFail) {
+    return api("/durum", undefined, onFail).then(function (s) {
+      status = s;
+      renderPending();
+      renderFormLimits();
+      return s;
+    });
+  }
+
+  function cancelRequest(req, button) {
+    showConfirmDialog(req.amount + " tutarındaki talebiniz iptal edilsin mi?", {confirmText: "Evet, iptal et", rejectText: "Vazgeç"})
+      .then(function (result) {
+        if (result !== CONFIRM_DIALOG_RESULT.CONFIRM) return;
+        button.disabled = true;
+        api("/" + req.id + "/iptal", {}, function (message) { button.disabled = false; alertBox(message); })
+          .then(function (r) {
+            if (!r.result) { button.disabled = false; alertBox(r.msg || "İptal edilemedi."); return; }
+            refreshStatus();
+          });
+      });
+  }
+
+  function alertBox(message) {
+    if (currentView === "chat") { say(message, {kind: "err"}); return; }
+    const p = document.getElementById("dr-form-preview");
+    p.className = "dr-preview err"; p.textContent = message;
+  }
+
+  /* ---------- sohbet ---------- */
+
+  function scrollDown() { $actions.scrollIntoView({block: "nearest"}); }
+
+  function say(text, opts) {
+    opts = opts || {};
+    const row = el("div", "dr-row bot");
+    row.appendChild(el("div", "dr-avatar", "S"));
+    const bubble = el("div", "dr-bubble" + (opts.kind ? " " + opts.kind : ""), text);
+    if (opts.card) {
+      const card = el("div", "dr-card");
+      opts.card.forEach(function (pair) {
+        const line = el("div");
+        line.appendChild(el("span", "text-muted", pair[0]));
+        line.appendChild(el("b", null, pair[1]));
+        card.appendChild(line);
+      });
+      bubble.appendChild(card);
+    }
+    row.appendChild(bubble);
+    $messages.appendChild(row);
+    scrollDown();
+  }
+
+  function me(text) {
+    const row = el("div", "dr-row me");
+    row.appendChild(el("div", "dr-bubble", text));
+    $messages.appendChild(row);
+    scrollDown();
+  }
+
+  function clearActions() { $actions.innerHTML = ""; }
+
+  // choices: [{label, hint, cls, disabled, echo, onClick}]
+  function offer(choices) {
+    clearActions();
+    choices.forEach(function (c) { $actions.appendChild(choiceButton(c)); });
+  }
+
+  function choiceButton(c) {
+    const b = el("button", "btn btn-sm " + (c.cls || "btn-default"));
+    b.type = "button";
+    b.appendChild(document.createTextNode(c.label));
+    if (c.hint) b.appendChild(el("small", null, c.hint));
+    if (c.disabled) b.disabled = true;
+    b.addEventListener("click", function () {
+      clearActions();
+      if (c.echo !== false) me(c.label);
+      c.onClick();
+    });
+    return b;
+  }
+
+  // validate(value) -> hata metni ya da null; hata varsa gönderilmez, alanın altında yazar
+  function ask(opts) {
+    clearActions();
+    (opts.chips || []).forEach(function (c) { $actions.appendChild(choiceButton(c)); });
+    const form = el("form", "dr-input");
+    const input = el("input", "form-control");
+    Object.assign(input, opts.input || {});
+    const send = el("button", "btn btn-primary btn-sm", "Gönder");
+    send.type = "submit";
+    form.appendChild(input); form.appendChild(send);
+    const hint = el("div", "dr-input-hint");
+    hint.setAttribute("role", "alert");
+    input.addEventListener("input", function () { hint.textContent = ""; });
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      const v = input.value.trim();
+      const problem = opts.validate ? opts.validate(v) : (v ? null : "Bir değer yazınız.");
+      if (problem) { hint.textContent = problem; input.focus(); return; }
+      clearActions();
+      opts.onSubmit(v);
+    });
+    $actions.appendChild(form);
+    $actions.appendChild(hint);
+    if (opts.focus !== false) input.focus({preventScroll: true});
+  }
+
+  function isoDate(d) {
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+  function trDate(iso) { const p = iso.split("-"); return p[2] + "." + p[1] + "." + p[0]; }
+  function addDays(iso, n) { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return isoDate(d); }
+  function endOfMonth(iso, plusMonths) {
+    const d = new Date(iso + "T12:00:00"); d.setDate(1); d.setMonth(d.getMonth() + 1 + (plusMonths || 0)); d.setDate(0);
+    return isoDate(d);
+  }
+
+  let chatStarted = false;
+  function startChat() {
+    chatStarted = true;
+    $messages.innerHTML = "";
+    clearActions();
+    refreshStatus(chatFail(startChat)).then(greet);
+  }
+
+  function greet() {
+    const s = status;
+    say("Merhaba " + (s.member_name || "") + " 👋");
+    if (s.waiting_requests.length) {
+      say(s.waiting_requests.length + " bekleyen talebiniz var; durumları yukarıda. Yeni bir talep de gönderebilirsiniz.");
+    }
+    if (s.block_reason) { say(s.block_reason, {kind: "warn"}); return; }
+    say("Kurallara göre şu an en fazla " + s.available_amount.text + " borç isteyebilirsiniz." +
+        (parseFloat(s.pending_total.value) > 0 ? " (Bekleyen talepleriniz düşüldü.)" : ""));
+    if (s.overdue_amount && parseFloat(s.overdue_amount.value) > 0) {
+      say("Vadesi geçmiş " + s.overdue_amount.text + " ödemeniz görünüyor. Talebiniz yine iletilir ama yönetici bunu da görecek.",
+          {kind: "warn"});
+    }
+    offer([
+      {label: "Borç istiyorum", cls: "btn-primary", onClick: function () { draft = {}; askAmount(); }},
+      {label: "Nasıl işliyor?", onClick: explain}
+    ]);
+  }
+
+  function explain() {
+    say("• Talebinizi burada gönderirsiniz, yöneticiye bildirim gider.\n" +
+        "• Kasada para varsa yönetici parayı gönderir ve borç sandığa işlenir.\n" +
+        "• Para yoksa bekleme listesine girersiniz. Paranın tahminen hangi ay birikeceği de gösterilir.\n" +
+        "• Birden çok kişi bekliyorsa resmi borç sırasında önde olan önce alır. Talep etmeyenler sırayı etkilemez.\n" +
+        "• Sıra ve tarih tahmindir; ödemeler gecikirse değişebilir.");
+    offer([
+      {label: "Tamam, borç istiyorum", cls: "btn-primary", onClick: function () { draft = {}; askAmount(); }},
+      {label: "Sandık kurallarını aç", onClick: function () { window.location.href = RULES_URL; }, echo: false}
+    ]);
+  }
+
+  function askAmount() {
+    const s = status;
+    const limit = parseFloat(s.available_amount.value);
+    say("Ne kadar istiyorsunuz?");
+    const quick = [];
+    [500, 1000, 2000, 3000, 5000, 10000].forEach(function (v) { if (v < limit && quick.length < 3) quick.push(v); });
+    const chips = quick.map(function (v) {
+      return {label: v.toLocaleString("tr-TR") + " " + s.currency_symbol, echo: false, onClick: function () { amountGiven(String(v)); }};
+    });
+    if (limit > 0) chips.push({label: "En fazla (" + s.available_amount.text + ")", echo: false,
+                              onClick: function () { amountGiven(s.available_amount.value); }});
+    ask({chips: chips, input: {type: "text", inputMode: "decimal", autocomplete: "off", placeholder: "Tutar, ör. 5.000"},
+         validate: amountProblem, onSubmit: function (v) { amountGiven(parseAmount(v), v); }});
+  }
+
+  function amountGiven(value, typed) {
+    api("/kontrol", {amount: value}, chatFail(function () { amountGiven(value, typed); })).then(function (r) {
+      me(r.amount ? r.amount.text : (typed || value));
+      if (!r.result) {
+        say((r.problems || [r.msg]).join("\n"), {kind: "err"});
+        askAmount();
+        return;
+      }
+      draft.amount = r.amount.value;
+      draft.amountText = r.amount.text;
+      draft.maxInstallments = r.max_installments;
+      askDate();
+    });
+  }
+
+  function askDate() {
+    say("Bu para size ne zamana lazım?");
+    const today = status.today;
+    const choices = [
+      {label: "Hemen", date: today},
+      {label: "1 hafta içinde", date: addDays(today, 7)},
+      {label: "Bu ay sonuna kadar", date: endOfMonth(today, 0)},
+      {label: "Gelecek ay sonuna kadar", date: endOfMonth(today, 1)}
+    ];
+    const chips = choices.map(function (c) {
+      return {label: c.label, echo: false, onClick: function () { me(c.label + " (" + trDate(c.date) + ")"); dateGiven(c.date); }};
+    });
+    ask({chips: chips, focus: false,
+         input: {type: "date", min: status.today, max: status.max_needed_date, value: status.today},
+         validate: function (v) {
+           if (!v) return "Bir tarih seçiniz.";
+           if (v < status.today) return "Geçmiş bir tarih seçilemez.";
+           if (v > status.max_needed_date) return "En fazla " + trDate(status.max_needed_date) + " tarihine kadar seçilebilir.";
+           return null;
+         },
+         onSubmit: function (v) { me(trDate(v)); dateGiven(v); }});
+  }
+
+  function dateGiven(iso) {
+    api("/tahmin", {amount: draft.amount, needed_date: iso}, chatFail(function () { dateGiven(iso); })).then(function (r) {
+      if (!r.result) {
+        say((r.problems || [r.msg]).join("\n"), {kind: "err"});
+        askDate();
+        return;
+      }
+      draft.neededDate = iso;
+      draft.neededText = r.needed_date;
+      const p = r.preview;
+      say(previewText(p, draft.neededText), {kind: p.estimate && !p.estimate.on_time ? "warn" : null});
+      askInstallments(draft.maxInstallments);
+    });
+  }
+
+  function estimateLine(est, neededText) {
+    if (!est) return "";
+    if (est.kind === "now") return "Kasada şu an bu kadar para var ✅";
+    if (est.kind === "beyond") return "Bu tutar önümüzdeki yıllarda kasada birikmiyor gibi görünüyor ❗";
+    if (est.on_time) return est.text + " — istediğiniz tarihe (" + neededText + ") yetişiyor ✅";
+    return est.text + " — istediğiniz tarihten (" + neededText + ") sonra ⏳";
+  }
+
+  function previewText(p, neededText) {
+    if (p.state === "ready") {
+      return "Şu an kasada yeterli para var. Gönderirseniz yöneticiniz parayı hemen gönderebilir.";
+    }
+    let text = "Talep edenler arasında " + p.queue_number + ". sırada olursunuz" +
+      (p.ahead_count > 0 ? " (önünüzdeki " + p.ahead_count + " talebin toplamı " + p.ahead_amount + ")" : "") + ".\n" +
+      estimateLine(p.estimate, neededText) + "\nBu bir tahmindir; ödemeler gecikirse değişebilir.";
+    if (p.estimate && !p.estimate.on_time) {
+      text += "\nYine de gönderebilirsiniz; sıranız geldiğinde ve kasada para olduğunda yönetici size yazar.";
+    }
+    return text;
+  }
+
+  function askInstallments(max) {
+    say(draft.amountText + " için 1 ile " + max + " arasında istediğiniz sayıda taksit seçebilirsiniz. Kaç taksit olsun?");
+    const picks = Array.from(new Set([1, Math.round(max / 2), max])).filter(function (n) { return n >= 1; });
+    const chips = picks.map(function (n) {
+      return {label: n + " taksit", cls: n === max ? "btn-primary" : "btn-default",
+              onClick: function () { draft.noi = n; askNote(); }};
+    });
+    ask({chips: chips, focus: false,
+         input: {type: "number", inputMode: "numeric", min: 1, max: max, step: 1, placeholder: "1 - " + max},
+         validate: function (v) {
+           if (!/^\d+$/.test(v)) return "Taksit sayısı bir tam sayı olmalı.";
+           const n = parseInt(v, 10);
+           if (n < 1 || n > max) return "Taksit sayısı 1 ile " + max + " arasında olmalı.";
+           return null;
+         },
+         onSubmit: function (v) { me(v + " taksit"); draft.noi = parseInt(v, 10); askNote(); }});
+  }
+
+  function askNote() {
+    say("Yöneticiye iletmek istediğiniz kısa bir not var mı? (isteğe bağlı)");
+    ask({chips: [{label: "Not yok", onClick: function () { draft.note = ""; confirmSend(); }}],
+         input: {type: "text", maxLength: 300, placeholder: "Ör. Kira için lazım"},
+         onSubmit: function (v) { me(v); draft.note = v; confirmSend(); }});
+  }
+
+  function confirmSend() {
+    const card = [["Tutar", draft.amountText], ["Ne zamana", draft.neededText], ["Taksit", draft.noi + " ay"]];
+    if (draft.note) card.push(["Not", draft.note]);
+    say("Özetliyorum, göndereyim mi?", {card: card});
+    offer([
+      {label: "Gönder", cls: "btn-success", onClick: send},
+      {label: "Baştan başla", onClick: function () { draft = {}; askAmount(); }}
+    ]);
+  }
+
+  function send() {
+    api("/gonder", {amount: draft.amount, needed_date: draft.neededDate, number_of_installment: draft.noi, note: draft.note},
+        chatFail(send))
+      .then(function (r) {
+        if (!r.result) {
+          say(r.msg || "Talep gönderilemedi.", {kind: "err"});
+          offer([{label: "Baştan başla", cls: "btn-primary", onClick: function () { draft = {}; askAmount(); }}]);
+          return;
+        }
+        say("Talebiniz yöneticiye iletildi ✅ Durumunu yukarıdaki listeden takip edebilirsiniz.");
+        refreshStatus();
+        offer([{label: "Yeni bir talep gönder", onClick: function () { refreshStatus(chatFail(startChat)).then(greet); }}]);
+      });
+  }
+
+  /* ---------- form: canlı tahmin ---------- */
+
+  const $form = document.getElementById("debt-request-form");
+  const $preview = document.getElementById("dr-form-preview");
+  const $amount = document.getElementById("amount");
+  const $date = document.getElementById("needed_date");
+  const $noi = document.getElementById("number_of_installment");
+  let previewTimer = null;
+  let previewSeq = 0;
+
+  function renderFormLimits() {
+    const p = document.getElementById("dr-form-limits");
+    if (!status) return;
+    if (status.block_reason) { p.textContent = status.block_reason; return; }
+    p.textContent = "Kurallara göre şu an en fazla " + status.available_amount.text + " isteyebilirsiniz" +
+      (parseFloat(status.pending_total.value) > 0 ? " (bekleyen talepleriniz düşüldü)." : ".");
+  }
+
+  function setPreview(kind, text) { $preview.className = "dr-preview" + (kind ? " " + kind : ""); $preview.textContent = text; }
+
+  function updatePreview() {
+    const problem = amountProblem($amount.value);
+    if (problem) { setPreview($amount.value.trim() ? "err" : null, problem); return; }
+    if (!$date.value) { setPreview(null, "Ne zamana lazım olduğunu seçiniz."); return; }
+    const seq = ++previewSeq;
+    setPreview(null, "Hesaplanıyor…");
+    api("/tahmin", {amount: parseAmount($amount.value), needed_date: $date.value}, function (message) {
+      if (seq === previewSeq) setPreview("err", message + " (Tahmin gösterilemedi; talebi yine de gönderebilirsiniz.)");
+    }).then(function (r) {
+      if (seq !== previewSeq) return;  // daha yeni bir istek var
+      if (r.max_installments) { $noi.max = r.max_installments; $noi.placeholder = "1 - " + r.max_installments; }
+      if (!r.result) { setPreview("err", (r.problems || [r.msg]).join("\n")); return; }
+      let text = previewText(r.preview, r.needed_date) + "\nEn fazla " + r.max_installments + " taksit seçebilirsiniz.";
+      const n = parseInt($noi.value, 10);
+      if ($noi.value && (isNaN(n) || n < 1 || n > r.max_installments)) {
+        setPreview("err", "Taksit sayısı 1 ile " + r.max_installments + " arasında olmalı.\n" + text); return;
+      }
+      const est = r.preview.estimate;
+      setPreview(r.preview.state === "ready" || (est && est.on_time) ? "ok" : "late", text);
+    });
+  }
+
+  function schedulePreview() { clearTimeout(previewTimer); previewTimer = setTimeout(updatePreview, 400); }
+
+  if ($form) {
+    [$amount, $date, $noi].forEach(function (input) {
+      input.addEventListener("input", schedulePreview);
+      input.addEventListener("change", schedulePreview);
+    });
+    // Türkçe yazılmış tutar ("5.000") sunucuya da öyle gider; sunucu aynı kuralla okur.
+    $form.addEventListener("submit", function (e) {
+      const problem = amountProblem($amount.value);
+      if (problem) { e.preventDefault(); setPreview("err", problem); $amount.focus(); }
+    });
+  }
+
+  /* ---------- görünüm seçimi ---------- */
+
+  let currentView = null;
+  function setView(view) {
+    currentView = view;
+    try { localStorage.setItem(VIEW_KEY, view); } catch (e) {}
+    document.getElementById("dr-view-chat").hidden = view !== "chat";
+    document.getElementById("dr-view-form").hidden = view !== "form";
+    document.querySelectorAll(".dr-switch .btn").forEach(function (b) {
+      const active = b.getAttribute("data-view") === view;
+      b.classList.toggle("btn-primary", active);
+      b.classList.toggle("btn-default", !active);
+      b.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+    if (view === "chat" && !chatStarted) startChat();
+    if (view === "form" && $amount.value) schedulePreview();
+  }
+  document.querySelectorAll(".dr-switch .btn").forEach(function (b) {
+    b.addEventListener("click", function () { setView(b.getAttribute("data-view")); });
+  });
+
+  let saved = null;
+  try { saved = localStorage.getItem(VIEW_KEY); } catch (e) {}
+  const formHasErrors = document.getElementById("dr-view-form").hasAttribute("data-has-errors");
+  if (formHasErrors || saved === "form") {
+    refreshStatus(function (message) { setPreview("err", message); });
+    setView("form");
+  } else {
+    setView("chat");
+  }
+
+  // Bekleyen taleplerin durumu (sıra, kasa) başkalarının işlemleriyle değişir: sayfa açıkken dakikada bir yenilenir.
+  setInterval(function () { if (!document.hidden) refreshStatus(); }, 60000);
+})();
+</script>
+{% endif %}
+{% endblock %}
