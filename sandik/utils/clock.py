@@ -14,6 +14,10 @@ Betik her gece çalıştığından, "hangi işin sırası geldi" kararı **burad
   (`sandik/utils/manager_reminder.py`).
 - Son günü geçmemiş yeni özellik duyuruları, almamış hedef kişilere bir kez gider
   (`sandik/utils/announcement.py`).
+- İsteyen sandık yöneticisine sandığın yedeği (Excel + SQL) seçtiği sıklıkta gider
+  (`sandik/utils/sandik_backup_email.py`).
+- Veritabanındaki e-posta kuyruğunda kalanlar gönderilir, eski satırlar silinir
+  (`sandik/utils/email_queue.py`; kuyruğu asıl web işçisi boşaltır, burası yedektir).
 
 **Adımlar birbirinden yalıtılmıştır**: aidat oluşturma patlarsa hata yazılır ama hatırlatma yine
 çalışır. Hatırlatmanın tek şansı olduğu için (kaçarsa o ay tekrar denenmez) erken bir hatanın onu
@@ -49,8 +53,10 @@ from sandik.auth import utils as auth_utils  # noqa: E402
 from sandik.bot import email_bot  # noqa: E402
 from sandik.transaction import utils as transaction_utils  # noqa: E402
 from sandik.utils import announcement  # noqa: E402
+from sandik.utils import email_queue  # noqa: E402
 from sandik.utils import manager_reminder  # noqa: E402
 from sandik.utils import reminder  # noqa: E402
+from sandik.utils import sandik_backup_email  # noqa: E402
 
 USAGE = """Kullanım: python sandik/utils/clock.py [seçenekler]
 
@@ -68,6 +74,8 @@ aidatları oluşturur, sonra günün hangi hatırlatmaları gerektirdiğine baka
   --duyuru=<anahtar>      Bu duyuruyu, henüz almamış hedef kişilere şimdi gönder (son günü
                           geçmiş olsa da). Gecelik akış son günü geçmemiş duyuruları kendisi
                           gönderir. Anahtarlar: sandik/utils/announcement.py → ANNOUNCEMENTS
+  --yedek                 Yalnızca sandık yedeği e-postalarını gönder (sırası gelenlere)
+  --kuyruk                Yalnızca e-posta kuyruğunda sırası gelenleri gönder, eski satırları sil
   --kuru                  Hiçbir e-posta gönderme, kime ne gideceğini yaz
   --html=<dosya>          Üretilen e-postaların HTML'ini bu dosyaya yaz (gözle kontrol için)
   --yardim                Bu metni göster
@@ -100,6 +108,23 @@ def build_app():
     return app
 
 
+def run_email_queue(dry_run=False):
+    """Kuyrukta sırası gelen e-postalar (web işçisinin göndermediği ya da yeniden denenecek olanlar)"""
+    if dry_run:
+        with db_session:
+            pending = email_queue.EmailQueue.select(
+                lambda e: e.status == email_queue.EmailQueue.STATUS.PENDING).count()
+        print(f"E-posta kuyruğu: {pending} e-posta sırada (kuru çalışma, gönderilmedi)")
+        return
+    result = email_queue.drain(max_items=email_queue.NIGHTLY_MAX_ITEMS,
+                               time_budget=email_queue.NIGHTLY_TIME_BUDGET_SECONDS)
+    removed = email_queue.cleanup()
+    print(f"E-posta kuyruğu: {result['sent']} gönderildi, {result['retry']} yeniden denenecek, "
+          f"{result['failed']} gönderilemedi; {removed} eski satır silindi")
+    if result["failed"]:
+        raise RuntimeError(f"{result['failed']} e-posta gönderilemedi (deneme hakkı bitti)")
+
+
 class _LazyEmailSender:
     """SMTP bağlantısını ilk gönderimde açar.
 
@@ -109,10 +134,11 @@ class _LazyEmailSender:
     def __init__(self):
         self.bot = None
 
-    def __call__(self, to_address, subject, html):
+    def __call__(self, to_address, subject, html, attachments=None):
         if self.bot is None:
             self.bot = email_bot.create_email_bot_from_env()
-        email_bot.send_html_email(bot=self.bot, to_address=to_address, subject=subject, html=html)
+        email_bot.send_html_email(bot=self.bot, to_address=to_address, subject=subject, html=html,
+                                  attachments=attachments)
 
     def close(self):
         if self.bot is not None:
@@ -185,6 +211,17 @@ def run_announcements(dry_run=False, html_path=None, key=None):
     _run_with_app(job, None, dry_run=dry_run, html_path=html_path)
 
 
+def run_sandik_backups(dry_run=False, html_path=None):
+    """Sırası gelen sandık yedeklerini (Excel + SQL) isteyen yöneticilere gönderir."""
+    from flask import url_for
+
+    def page_url_builder(sandik_id):
+        return url_for("sandik_page_bp.sandik_backup_page", sandik_id=sandik_id, _external=True)
+
+    _run_with_app(sandik_backup_email.run_sandik_backup_email, "email/sandik_backup.html", dry_run=dry_run,
+                  html_path=html_path, page_url_builder=page_url_builder)
+
+
 def run_reminders(manual=False, dry_run=False, html_path=None):
     """Hatırlatmaları çalıştırır.
 
@@ -235,9 +272,11 @@ def main(argv):
     # Eski adlar (--hatirlatma-ay-basi / -ay-sonu) da kabul edilir; ikisi artık aynı e-postadır.
     manual_reminder = any(a in argv for a in ("--hatirlatma", "--hatirlatma-ay-basi", "--hatirlatma-ay-sonu"))
     only_manager = "--yonetici-hatirlatmasi" in argv
+    only_backup = "--yedek" in argv
+    only_queue = "--kuyruk" in argv
     announcement_key = next((a.split("=", 1)[1] for a in argv if a.startswith("--duyuru=")), None)
     only_announcement = bool(announcement_key)
-    selected_reminder = manual_reminder or only_manager or only_announcement
+    selected_reminder = manual_reminder or only_manager or only_announcement or only_backup or only_queue
     today_arg = next((a.split("=", 1)[1] for a in argv if a.startswith("--bugun=")), None)
     today = date.fromisoformat(today_arg) if today_arg else None
 
@@ -252,6 +291,13 @@ def main(argv):
                             html_path=_html_path_for(html_path, "yonetici"))
         failed |= not _step("Duyurular", run_announcements, dry_run=dry_run,
                             html_path=_html_path_for(html_path, "duyuru"))
+        failed |= not _step("Sandık yedekleri", run_sandik_backups, dry_run=dry_run,
+                            html_path=_html_path_for(html_path, "yedek"))
+        failed |= not _step("E-posta kuyruğu", run_email_queue, dry_run=dry_run)
+    if only_queue:
+        failed |= not _step("E-posta kuyruğu", run_email_queue, dry_run=dry_run)
+    if only_backup:
+        failed |= not _step("Sandık yedekleri", run_sandik_backups, dry_run=dry_run, html_path=html_path)
     if only_manager:
         failed |= not _step("Yönetici ön hatırlatması", run_manager_reminders, dry_run=dry_run,
                             html_path=html_path, today=today)

@@ -16,6 +16,7 @@ import os
 import smtplib
 from contextlib import contextmanager
 from email.header import Header
+from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formataddr
@@ -80,7 +81,9 @@ class EmailBot:
         except Exception as e:
             DisconnectServerException(str(e), create_log=True)
 
-    def create_email_message(self, to_addresses: list, subject: str, message: str, message_type="html"):
+    def create_email_message(self, to_addresses: list, subject: str, message: str, message_type="html",
+                             attachments=None):
+        """`attachments`: `[(dosya adı, bayt, MIME türü), ...]` (ör. sandık yedeğinin Excel'i)."""
         if isinstance(to_addresses, str):
             to_addresses = [to_addresses]
 
@@ -90,6 +93,12 @@ class EmailBot:
         body = MIMEText(message, message_type)
         msg["To"] = ','.join(to_addresses)
         msg.attach(body)
+
+        for filename, content, mimetype in attachments or ():
+            subtype = mimetype.split("/", 1)[1] if "/" in mimetype else "octet-stream"
+            part = MIMEApplication(content, _subtype=subtype)
+            part.add_header("Content-Disposition", "attachment", filename=filename)
+            msg.attach(part)
 
         return msg
 
@@ -107,7 +116,8 @@ class EmailBot:
             raise AuthenticationError(str(e), create_log=True)
         except smtplib.SMTPSenderRefused as e:
             SenderRefused(str(e), create_log=True)
-            sleep(60)
+            if trials_remaining > 0:  # tekrar denenmeyecekse beklemenin anlamı yok (web işçisini bekletir)
+                sleep(60)
 
         if trials_remaining > 0:
             return self.send_email(to_addresses=to_addresses, msg=msg, trials_remaining=trials_remaining - 1)
@@ -147,14 +157,19 @@ def email_bot_session():
         bot.disconnect_server()
 
 
-def send_html_email(bot: EmailBot, to_address: str, subject: str, html: str):
-    """Tek bir adrese HTML e-posta gönderir."""
+def send_html_email(bot: EmailBot, to_address: str, subject: str, html: str, trials_remaining=5, attachments=None):
+    """Tek bir adrese HTML e-posta gönderir. `attachments`: bkz. `EmailBot.create_email_message`.
+
+    `trials_remaining`: hata hâlinde kaç kez daha denenecek (`EmailBot.send_email`; gönderen reddederse her
+    yeni denemeden önce 60 sn beklenir). Web işçisi `0` verir (`utils/email_queue.py`): yeniden deneme
+    kuyruğun işidir, işçi beklemez.
+    """
     if not isinstance(to_address, str):
         raise ValueError("send_html_email tek bir adres alır; toplu gönderimde her alıcı için "
                          "ayrı çağrılmalıdır (adreslerin birbirine görünmemesi için)")
     msg = bot.create_email_message(to_addresses=to_address, subject=subject, message=html,
-                                   message_type="html")
-    return bot.send_email(to_addresses=to_address, msg=msg)
+                                   message_type="html", attachments=attachments)
+    return bot.send_email(to_addresses=to_address, msg=msg, trials_remaining=trials_remaining)
 
 
 def send_single_html_email(to_address: str, subject: str, html: str):

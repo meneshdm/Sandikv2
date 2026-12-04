@@ -82,6 +82,28 @@ def test_goes_only_to_managers_of_running_sandiks_and_only_once():
         assert announcement.was_sent(WebUser.get(email_address=manager_email), "deneme_duyurusu")
 
 
+def test_admins_audience_skips_write_only_authority_and_includes_those_who_opted_in():
+    from sandik.sandik import db as sandik_db
+
+    manager_email, _ = _setup()
+    with db_session:
+        manager = WebUser.get(email_address=manager_email)
+        sandik = manager.get_admin_sandiks()[0]
+        writer = factories.make_web_user(name="Yazma", surname="Yetkili")
+        sandik_db.create_sandik_authority(created_by=manager, name="Sayman", can_write=True, sandik_ref=sandik,
+                                          web_users_set=writer)
+        # Özelliği açmış başkana da gider (kullanıcı istedi).
+        auth_db.update_sandik_backup_preference(web_user=manager, updated_by=manager, frequencies={sandik.id: "monthly"})
+        flush()
+        writer_email = writer.email_address
+
+    backup = announcement.get("sandik_yedegi")
+    assert backup is not None and backup.audience == "isleyen_sandik_baskanlari" and backup.skip is None
+    result, recorder = run(backup)
+    assert [m["to"] for m in recorder.sent] == [manager_email]
+    assert writer_email not in [m["to"] for m in recorder.sent]
+
+
 def test_members_audience():
     _setup()
     members = announcement.Announcement(key="uyelere", subject="X", audience="isleyen_sandik_uyeleri",
@@ -95,8 +117,9 @@ def test_skip_and_last_day():
                                          last_day=DUYURU.last_day, skip=lambda u: u.email_address == manager_email)
     assert run(skipping)[0]["recipients"] == 0
 
-    last_of_all = max(a.last_day for a in announcement.ANNOUNCEMENTS)
-    assert announcement.active_announcements(last_of_all + timedelta(days=1)) == []
+    last_day = max(a.last_day for a in announcement.ANNOUNCEMENTS)
+    assert announcement.active_announcements(last_day + timedelta(days=1)) == []
+    assert announcement.active_announcements(last_day) != []
 
 
 def test_failed_or_test_address_sending_is_not_marked(monkeypatch):
@@ -129,20 +152,21 @@ def test_manager_reminder_announcement_skips_who_already_enabled_it():
     assert run(announcement.get("yonetici_on_hatirlatmasi"))[0]["recipients"] == 0
 
 
-def test_debt_request_announcement_goes_to_every_manager_until_enabled():
-    """Borç talebi duyurusu "işleyen sandık" ölçütü olmadan bütün yöneticilere gider; açan atlanır."""
+def test_debt_request_announcement_goes_to_running_sandik_admins_until_enabled():
+    """Borç talebi duyurusu işleyen sandıkların başkanlarına gider (PR #77); özelliği açan atlanır."""
     from sandik.debt_request import db as dr_db
-    manager_email, trial_email = _setup()
+    manager_email, _ = _setup()
     item = announcement.get("borc_talebi")
+    assert item.audience == "isleyen_sandik_baskanlari"
     with db_session:
         recipients = {r["email_address"] for r in announcement.collect_recipients(item)}
-    assert recipients == {manager_email, trial_email}
+    assert recipients == {manager_email}
 
     with db_session:
-        trial = WebUser.get(email_address=trial_email)
-        for sandik in trial.get_managed_sandiks():
-            dr_db.update_settings(sandik, updated_by=trial, is_enabled=True)
-    assert run(item)[0]["recipients"] == 1
+        manager = WebUser.get(email_address=manager_email)
+        for sandik in manager.get_admin_sandiks():
+            dr_db.update_settings(sandik, updated_by=manager, is_enabled=True)
+    assert run(item)[0]["recipients"] == 0
 
 
 @pytest.mark.parametrize("item", announcement.ANNOUNCEMENTS, ids=lambda a: a.key)

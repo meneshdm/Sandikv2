@@ -49,6 +49,12 @@ def managers_of_running_sandiks(web_user, context):
     return [s for s in web_user.get_managed_sandiks() if s.id in running]
 
 
+def admins_of_running_sandiks(web_user, context):
+    """İşleyen sandıklarda **yönetici yetkisi** (başkan) olanlar; yazma/okuma yetkisi yetmez."""
+    running = _running_sandik_ids(context)
+    return [s for s in web_user.get_admin_sandiks() if s.id in running]
+
+
 def members_of_running_sandiks(web_user, context):
     """İşleyen sandıklarda etkin üyeliği olanlar."""
     running = _running_sandik_ids(context)
@@ -56,17 +62,9 @@ def members_of_running_sandiks(web_user, context):
     return sorted(sandiks, key=lambda s: turkish_sort_key(s.name))
 
 
-def managers_of_all_sandiks(web_user, context):
-    """Etkin herhangi bir sandıkta işlem girme yetkisi (yönetici ya da yazma yetkili) olanlar.
-
-    Borç talebi duyurusu için kullanıcı istedi: "bütün sandık yöneticilerine" (işleyen sandık ölçütü olmadan).
-    """
-    return web_user.get_managed_sandiks()
-
-
 AUDIENCES = {
-    "sandik_yoneticileri": managers_of_all_sandiks,
     "isleyen_sandik_yoneticileri": managers_of_running_sandiks,
+    "isleyen_sandik_baskanlari": admins_of_running_sandiks,
     "isleyen_sandik_uyeleri": members_of_running_sandiks,
 }
 
@@ -95,13 +93,21 @@ ANNOUNCEMENTS = (
         last_day=date(2026, 12, 31),
         skip=lambda web_user: bool(web_user.get_manager_reminder_sandik_ids()),
     ),
+    # Kullanıcı istedi: yalnızca başkanlara (yönetici yetkisi) gitsin, özelliği açmış olana da gitsin (skip yok).
+    Announcement(
+        key="sandik_yedegi",
+        subject="📦 Yeni: Sandığınızın yedeği Excel olarak e-postanıza gelsin",
+        audience="isleyen_sandik_baskanlari",
+        last_day=date(2027, 1, 31),
+    ),
+    # Muhammed istedi (PR #77): borç talebi duyurusu da işleyen sandıkların başkanlarına gitsin.
     Announcement(
         key="borc_talebi",
         subject="💬 Yeni: Üyeleriniz borç isteğini artık siteden gönderebilir",
-        audience="sandik_yoneticileri",
+        audience="isleyen_sandik_baskanlari",
         last_day=date(2027, 2, 28),
-        # Yönettiği sandıkların hepsinde özelliği zaten açmışsa duyuruya gerek yok
-        skip=lambda web_user: all(s.is_debt_request_enabled() for s in web_user.get_managed_sandiks()),
+        # Başkanı olduğu sandıkların hepsinde özelliği zaten açmışsa duyuruya gerek yok
+        skip=lambda web_user: all(s.is_debt_request_enabled() for s in web_user.get_admin_sandiks()),
     ),
 )
 

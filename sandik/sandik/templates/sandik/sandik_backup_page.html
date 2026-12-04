@@ -1,0 +1,100 @@
+{#
+  Sandık yedeği (`/sandik/<id>/yedek`): Excel/SQL indirme ve e-postayla gelme sıklığı.
+  Yalnızca sandıkta yönetici yetkisi olanlar açar (site yöneticisi de açar, ama e-posta tercihi göremez).
+  Dosyaların içeriği: `sandik/backup/sandik_backup.py`.
+#}
+{% extends "utils/layout.html" %}
+
+{% block css_block %}
+  <style>
+    .sb-buttons .btn { margin: 0 8px 8px 0; }
+    .sb-list { padding-left: 18px; margin: 0; line-height: 1.8; }
+    .sb-muted { color: #6b7280; font-size: 13px; line-height: 1.7; }
+    .sb-form select { max-width: 260px; display: inline-block; margin: 0 8px 8px 0; }
+    .sb-form select, .sb-form .btn { vertical-align: top; height: 38px; }
+  </style>
+{% endblock %}
+
+{% block content_block %}
+  <div class="wrapper-md">
+    <div class="row">
+
+      <div class="col-md-6">
+        <div class="panel panel-default">
+          <div class="panel-heading font-bold"><i class="fa-solid fa-download"></i> Yedeği indir</div>
+          <div class="panel-body">
+            <p class="sb-muted">
+              <strong>{{ g.sandik.name }}</strong> sandığının bugünkü bütün kayıtları. Dosya o an hazırlanır.
+            </p>
+            <div class="sb-buttons">
+              <a class="btn btn-primary" data-no-progress
+                 href="{{ url_for('sandik_page_bp.download_sandik_backup_xlsx', sandik_id=g.sandik.id) }}">
+                <i class="fa-solid fa-file-excel"></i> Excel yedeği (.xlsx)
+              </a>
+              <a class="btn btn-default" data-no-progress
+                 href="{{ url_for('sandik_page_bp.download_sandik_backup_sql', sandik_id=g.sandik.id) }}">
+                <i class="fa-solid fa-database"></i> SQL yedeği (.sql)
+              </a>
+            </div>
+            <p class="sb-muted">
+              <strong>Excel</strong> okumak içindir: Excel, Google E-Tablolar ya da telefonun tablo uygulamasıyla
+              açılır. <strong>SQL</strong> aynı kayıtların ham hâlidir (teknik yedek); açmanız gerekmez, saklamanız
+              yeter.
+            </p>
+          </div>
+        </div>
+
+        <div class="panel panel-default">
+          <div class="panel-heading font-bold"><i class="fa-solid fa-envelope"></i> E-postayla gelsin</div>
+          <div class="panel-body">
+            {% if g.can_subscribe %}
+              <p class="sb-muted">
+                Yedek, seçtiğiniz sıklıkta gece e-postanıza gelir (Excel ve SQL ekte). Aylık yedek ayın ilk gecesi
+                gelir.
+              </p>
+              <form method="post" class="sb-form" name="sandik_backup_form">
+                {{ form.csrf_token }}
+                <label for="{{ form.frequency.id }}" class="sr-only">{{ form.frequency.label.text }}</label>
+                {{ form.frequency(class="form-control") }}
+                {{ form.submit(class="btn btn-primary", style="margin-bottom:8px;") }}
+              </form>
+              {% if g.backup_last_sent %}
+                <p class="sb-muted" style="margin:0;">
+                  Son gönderilen yedek: {{ g.backup_last_sent[8:10] }}.{{ g.backup_last_sent[5:7] }}.{{ g.backup_last_sent[:4] }}
+                </p>
+              {% endif %}
+            {% else %}
+              <p class="sb-muted" style="margin:0;">
+                Yedek e-postası yalnızca bu sandıkta yönetici yetkisi olanlara gönderilebilir.
+              </p>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+
+      <div class="col-md-6">
+        <div class="panel panel-default">
+          <div class="panel-heading font-bold"><i class="fa-solid fa-table"></i> Excel'de neler var?</div>
+          <div class="panel-body">
+            <ul class="sb-list">
+              <li><strong>Özet</strong>: sandıktaki para, toplam aidat, verilen borç, ödenen taksit</li>
+              <li><strong>Üyeler</strong>: telefon, e-posta, IBAN, aidat, borç ve ödeme toplamları</li>
+              <li><strong>Hisseler</strong></li>
+              <li><strong>Para hareketleri</strong>: bütün para giriş ve çıkışları</li>
+              <li><strong>Aidatlar</strong>, <strong>Borçlar</strong>, <strong>Taksitler</strong>: ödenen ve kalan</li>
+              <li><strong>Ödeme dağılımı</strong>: her paranın hangi aidata, taksite, borca işlendiği</li>
+              {% if g.sandik.is_type_with_trust_relationship() %}
+                <li><strong>Güven bağları</strong>, <strong>Borç payları</strong></li>
+              {% endif %}
+              <li><strong>Kurallar</strong>, <strong>Yetkililer</strong>, <strong>Banka hesapları</strong></li>
+            </ul>
+            <p class="sb-muted" style="margin:12px 0 0 0;">
+              Dosyalarda üyelerin kişisel bilgileri vardır; lütfen başkalarıyla paylaşmayınız.
+            </p>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+{% endblock %}

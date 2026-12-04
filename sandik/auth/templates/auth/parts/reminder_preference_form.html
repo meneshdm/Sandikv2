@@ -1,5 +1,5 @@
 {#
-  Ödeme hatırlatma tercihi formunun gövdesi.
+  E-posta tercihleri formunun gövdesi: ödeme hatırlatma günleri, site bildirimleri, yönetici ön hatırlatması.
 
   İki kabuk paylaşır: giriş yapmış kullanıcının sayfası (`utils/layout.html`) ve e-postadaki
   jetonlu bağlantının sayfası (`intro/_layout.html`). İki kabuğun CSS'i ortak olmadığı için
@@ -28,19 +28,20 @@
   .rp-actions { margin-top: 18px; }
   .rp-manager { border-color: #f5c542; background-color: rgba(245, 197, 66, .08); }
   .rp-manager .rp-check { margin-bottom: 8px; }
+  .rp-backup { border-color: #9cc9e8; background-color: rgba(26, 155, 215, .06); }
+  .rp-backup .rp-backup-row { padding-left: 0; margin-bottom: 12px; }
 </style>
-
-<p class="rp-note">
-  Hatırlatma e-postası ayda en fazla iki kez, seçtiğiniz günlerde gönderilir. İstemediğiniz günün
-  işaretini kaldırınız. <strong>O gün ödenmemiş ödemeniz yoksa e-posta gönderilmez.</strong>
-</p>
 
 {{ form.open|safe }}
   {{ form.csrf_token }}
 
   <div class="rp-card">
     <p class="rp-title">Ödeme hatırlatma günleri</p>
-    <p class="rp-desc">E-postada geçmiş aylardan kalan ve içinde bulunulan ayın ödenmemiş ödemeleri listelenir.</p>
+    <p class="rp-desc">
+      Ayda en fazla iki kez, seçtiğiniz günlerde gönderilir; istemediğiniz günün işaretini kaldırınız. E-postada
+      geçmiş aylardan kalan ve içinde bulunulan ayın ödenmemiş ödemeleri listelenir.
+      <strong>O gün ödenmemiş ödemeniz yoksa e-posta gönderilmez.</strong>
+    </p>
     {% for enabled_field, day_field in [(form.month_start_enabled, form.month_start_day),
                                         (form.next_month_enabled, form.next_month_day)] %}
       <div class="rp-check">
@@ -52,6 +53,20 @@
         {{ day_field() }}
       </div>
     {% endfor %}
+  </div>
+
+  {# Site bildirimleri e-postayla da gelsin (sandik/utils/notification_email.py). Varsayılan kapalıdır. #}
+  {% set notification_field = form.notification_email_enabled %}
+  <div class="rp-card">
+    <p class="rp-title">Site bildirimleri</p>
+    <p class="rp-desc">
+      Sitede size bir bildirim düştüğünde (üyelik başvurusu, güven bağı isteği, sandığa katılan üye, yeni hisse ...)
+      aynısı e-postanıza da gelir. Her bildirim ayrı bir e-postadır.
+    </p>
+    <div class="rp-check" style="margin-bottom:0;">
+      {{ notification_field() }}
+      <label for="{{ notification_field.id }}">{{ notification_field.label.text }}</label>
+    </div>
   </div>
 
   {#
@@ -77,6 +92,33 @@
       {% endfor %}
       {% for error in manager_field.errors %}
         <p class="rp-desc" style="color:#b71c1c;">{{ error }}</p>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  {#
+    Sandık yedeği e-postası (sandik/utils/sandik_backup_email.py). Yalnızca kişinin yönetici yetkisi olduğu
+    sandık varsa görünür; varsayılan kapalıdır, sandık sandık sıklık seçilir.
+  #}
+  {% if form.backup_sandiks %}
+    <div class="rp-card rp-backup">
+      <p class="rp-title">Sandık yedeği</p>
+      <p class="rp-desc">
+        Yönettiğiniz sandığın bütün kayıtları (üyeler, para giriş/çıkışları, aidatlar, borçlar, taksitler ...)
+        <strong>Excel</strong> ve <strong>SQL</strong> dosyası olarak e-postanıza gelir. Aylık yedek ayın ilk
+        gecesi gelir; ilk yedek, açtığınız gecenin sabahında gelir.
+      </p>
+      {% for value, label in form.backup_sandiks %}
+        {% set field_name = form.BACKUP_FIELD_PREFIX ~ value %}
+        {% set current = form.backup_frequencies.get(value, "off") %}
+        <div class="rp-day rp-backup-row">
+          <label for="{{ field_name }}"><strong>{{ label }}</strong></label>
+          <select name="{{ field_name }}" id="{{ field_name }}">
+            {% for option_value, option_label in form.BACKUP_FREQUENCIES.items() %}
+              <option value="{{ option_value }}" {% if option_value == current %}selected{% endif %}>{{ option_label }}</option>
+            {% endfor %}
+          </select>
+        </div>
       {% endfor %}
     </div>
   {% endif %}

@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 from urllib.parse import parse_qsl, urlencode
 
 from flask import Blueprint, request, url_for, render_template, flash, g, abort, make_response
@@ -18,7 +19,8 @@ from sandik.sandik.requirement import sandik_required, sandik_authorization_requ
     trust_relationship_required, to_be_member_or_manager_of_sandik_required, sandik_type_required, sandik_rule_required, \
     member_required
 from sandik.utils import LayoutPI, get_next_url, safe_referrer, sandik_preferences
-from sandik.utils.db_models import Sandik
+from sandik.backup import sandik_backup
+from sandik.utils.db_models import Sandik, SandikBackupPreference
 
 from sandik.utils.forms import flask_form_to_dict, FormPI
 
@@ -100,6 +102,60 @@ def money_history_page(sandik_id):
                             path=url_for("sandik_page_bp.money_history_page", sandik_id=sandik_id),
                             httponly=True, samesite="Lax", secure=request.is_secure)
     return response
+
+
+@sandik_page_bp.route("/<int:sandik_id>/yedek", methods=["GET", "POST"])
+@sandik_authorization_required(permission="admin")
+def sandik_backup_page(sandik_id):
+    """Sandık yedeği: Excel/SQL indirme ve e-postayla gelme sıklığı. Yalnızca yönetici yetkisiyle (CLAUDE.md)."""
+    form = forms.SandikBackupForm()
+    # Site yöneticisi sandıkta yetkisi olmadan da açabilir; e-posta tercihi ise yalnızca sandık yöneticisinindir.
+    g.can_subscribe = g.sandik in current_user.get_admin_sandiks()
+
+    if g.can_subscribe and form.validate_on_submit():
+        auth_db.update_sandik_backup_preference(web_user=current_user, updated_by=current_user,
+                                                frequencies={g.sandik.id: form.frequency.data})
+        frequency = form.frequency.data
+        if frequency == SandikBackupPreference.OFF:
+            flash("Yedek e-postası kapatıldı.", "success")
+        else:
+            last_sent = current_user.get_sandik_backup_sent().get(g.sandik.id)
+            # Gecelik görev ertesi günün 01:01'inde çalışır; o gün sırası gelecek mi?
+            if SandikBackupPreference.is_due(frequency, last_sent, date.today() + timedelta(days=1)):
+                when = "Sıradaki yedek bu gece gönderilir."
+            else:
+                when = "Bu ayın yedeği gönderildi; sıradaki gelecek ayın ilk gecesi gönderilir."
+            flash(f"Yedek e-postası açıldı ({SandikBackupPreference.strings[frequency].lower()}). {when}", "success")
+        return redirect(url_for("sandik_page_bp.sandik_backup_page", sandik_id=sandik_id))
+
+    form.frequency.data = current_user.get_sandik_backup_frequencies().get(g.sandik.id, SandikBackupPreference.OFF)
+    g.backup_last_sent = current_user.get_sandik_backup_sent().get(g.sandik.id)
+    response = make_response(render_template("sandik/sandik_backup_page.html", form=form,
+                                             page_info=LayoutPI(title="Sandık yedeği", active_dropdown="sandik-backup")))
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def _backup_download(content, extension, mimetype):
+    response = make_response(content)
+    response.headers["Content-Type"] = mimetype
+    response.headers["Content-Disposition"] = (
+        f'attachment; filename="{sandik_backup.file_name(g.sandik, extension)}"')
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Robots-Tag"] = "noindex"
+    return response
+
+
+@sandik_page_bp.route("/<int:sandik_id>/yedek/excel")
+@sandik_authorization_required(permission="admin")
+def download_sandik_backup_xlsx(sandik_id):
+    return _backup_download(sandik_backup.build_xlsx(g.sandik), "xlsx", sandik_backup.XLSX_MIMETYPE)
+
+
+@sandik_page_bp.route("/<int:sandik_id>/yedek/sql")
+@sandik_authorization_required(permission="admin")
+def download_sandik_backup_sql(sandik_id):
+    return _backup_download(sandik_backup.build_sql(g.sandik), "sql", "application/sql; charset=utf-8")
 
 
 @sandik_page_bp.route("/<int:sandik_id>/ozet", methods=["GET", "POST"])

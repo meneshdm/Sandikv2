@@ -5,6 +5,7 @@ import os
 from datetime import date, datetime
 from decimal import Decimal
 
+from dateutil.relativedelta import relativedelta
 from flask_login import UserMixin
 from pony.orm import *
 
@@ -193,6 +194,17 @@ class Member(db.Entity):
     preferences = Required(Json, default={"pay_at_beginning_of_month": True})
     debt_requests_set = Set('DebtRequest')
     composite_key(sandik_ref, web_user_ref)
+
+    def membership_months(self, today=None):
+        """Üyeliğin tamamlanan ay sayısı (sandık kurallarındaki `{uyelik_ay}`).
+
+        15 Eylül'de üye olan, 14 Aralık'ta 2, 15 Aralık'ta 3 aydır. Üyelik tarihi ilerideyse 0'dır.
+        """
+        today = today or date.today()
+        if self.date_of_membership >= today:
+            return 0
+        difference = relativedelta(today, self.date_of_membership)
+        return difference.years * 12 + difference.months
 
     def get_balance(self):
         revenue_contributions_amount = select(
@@ -516,6 +528,10 @@ class WebUser(db.Entity, UserMixin):
             return []
         return [v for v in value if isinstance(v, int) and not isinstance(v, bool)]
 
+    def wants_notification_email(self):
+        """Site bildirimleri e-postayla da gelsin mi? (bkz. `NotificationEmailPreference`; varsayılan kapalı)"""
+        return (self.preferences or {}).get(NotificationEmailPreference.KEY) is True
+
     def get_managed_sandiks(self):
         """İşlem girme yetkisi olduğu (yönetici ya da yazma yetkili) etkin sandıklar, türkçe sıralı.
 
@@ -525,6 +541,40 @@ class WebUser(db.Entity, UserMixin):
         sandiks = {sat.sandik_ref for sat in self.sandik_authority_types_set
                    if (sat.is_admin or sat.can_write) and sat.sandik_ref.is_active}
         return sorted(sandiks, key=lambda s: turkish_sort_key(s.name))
+
+    def get_admin_sandiks(self):
+        """**Yönetici yetkisi** olduğu (`SandikAuthorityType.is_admin`) etkin sandıklar, türkçe sıralı.
+
+        Sandık yedeği yalnızca bu sandıklar için alınabilir (kullanıcı istedi; bkz. `SandikBackupPreference`).
+        """
+        sandiks = {sat.sandik_ref for sat in self.sandik_authority_types_set
+                   if sat.is_admin and sat.sandik_ref.is_active}
+        return sorted(sandiks, key=lambda s: turkish_sort_key(s.name))
+
+    def get_sandik_backup_frequencies(self):
+        """Yedek e-postası istenen sandıklar: `{sandık kimliği: SandikBackupPreference.DAILY | MONTHLY}`.
+
+        Varsayılan boştur (özellik kapalı). Json elle bozulmuşsa tanınmayan satırlar atlanır.
+        """
+        value = (self.preferences or {}).get(SandikBackupPreference.KEY) or {}
+        if not hasattr(value, "items"):
+            return {}
+        result = {}
+        for sandik_id, frequency in value.items():
+            try:
+                sandik_id = int(sandik_id)
+            except (TypeError, ValueError):
+                continue
+            if SandikBackupPreference.is_valid(frequency) and frequency != SandikBackupPreference.OFF:
+                result[sandik_id] = frequency
+        return result
+
+    def get_sandik_backup_sent(self):
+        """Son gönderilen yedeklerin günü: `{sandık kimliği: "YYYY-MM-DD"}`."""
+        value = (self.preferences or {}).get(SandikBackupPreference.SENT_KEY) or {}
+        if not hasattr(value, "items"):
+            return {}
+        return {int(k): v for k, v in value.items() if str(k).isdigit() and isinstance(v, str)}
 
 
 class ReminderPreference:
@@ -563,6 +613,54 @@ class ManagerReminderPreference:
     liste olarak tutulur. **Varsayılan kapalıdır** (anahtar yok = boş liste).
     """
     SANDIK_IDS_KEY = "manager_reminder_sandik_ids"
+
+
+class SandikBackupPreference:
+    """**Entity değildir**: `WebUser.preferences` Json'undaki sandık yedeği e-postası anahtarları.
+
+    Sandıkta yönetici yetkisi olan kişi isterse sandığın yedeği (Excel + SQL, `sandik/backup/sandik_backup.py`)
+    e-postasına gelir (`sandik/utils/sandik_backup_email.py`). Tercih sandık başınadır ve sıklığı kişi seçer:
+    her gün ya da her ay. **Varsayılan kapalıdır.**
+
+    - `KEY`: `{"<sandık kimliği>": "daily" | "monthly"}` (Json anahtarları metindir).
+    - `SENT_KEY`: `{"<sandık kimliği>": "YYYY-MM-DD"}`, son gönderildiği gün. Mükerrer engeli budur: günlükte o gün,
+      aylıkta o ay gönderildiyse gönderilmez. Gecelik görev bir gece çalışmazsa sonraki gece telafi eder.
+    """
+    KEY = "sandik_backup"
+    SENT_KEY = "sandik_backup_sent"
+
+    OFF = "off"
+    DAILY = "daily"
+    MONTHLY = "monthly"
+
+    strings = {
+        OFF: "Gönderilmesin",
+        DAILY: "Her gün",
+        MONTHLY: "Her ay",
+    }
+
+    @classmethod
+    def is_valid(cls, frequency):
+        return frequency in cls.strings
+
+    @classmethod
+    def is_due(cls, frequency, last_sent, today):
+        """Bugün gönderilmeli mi? `last_sent` son gönderim günü ("YYYY-MM-DD") ya da `None`."""
+        if frequency == cls.DAILY:
+            return last_sent != today.isoformat()
+        if frequency == cls.MONTHLY:
+            return not last_sent or last_sent[:7] != today.isoformat()[:7]
+        return False
+
+
+class NotificationEmailPreference:
+    """**Entity değildir**: `WebUser.preferences` Json'undaki "site bildirimleri e-postayla da gelsin" anahtarı.
+
+    Açıksa siteye düşen her bildirim (`general/db.py` → `create_notification`) kişiye ayrıca e-postayla
+    gönderilir (bkz. `sandik/utils/notification_email.py`). **Varsayılan kapalıdır** (anahtar yok = kapalı);
+    yalnızca `True` açık sayılır, elle bozulmuş bir değer kapalıdır.
+    """
+    KEY = "notification_email"
 
 
 class Log(db.Entity):
@@ -1202,6 +1300,36 @@ class Notification(db.Entity):
     reading_time = Optional(datetime)
 
 
+class EmailQueue(db.Entity):
+    """Gönderilmeyi bekleyen e-posta (bkz. `sandik/utils/email_queue.py`).
+
+    E-posta isteğin içinde SMTP'ye çıkmaz: aynı veritabanı işleminde bu tabloya yazılır (istek geri alınırsa
+    e-posta da kaybolur), yanıt gittikten sonra web işçisi ya da gecelik iş gönderir. Alıcıyla ilişki
+    kurulmaz: kullanıcı silinse de satır gönderilebilir, yedeğe de girmez.
+    """
+    id = PrimaryKey(int, auto=True)
+    to_address = Required(str)
+    subject = Required(str, 1000)
+    html = Required(LongStr)
+    source = Optional(str, 100)
+    status = Required(int, default=1)
+    attempts = Required(int, default=0)
+    creation_time = Required(datetime, default=lambda: datetime.now())
+    next_try_time = Required(datetime, default=lambda: datetime.now())
+    claimed_time = Optional(datetime)
+    sent_time = Optional(datetime)
+    last_error = Optional(str, 1000)
+    composite_index(status, next_try_time)
+
+    class STATUS:
+        PENDING = 1  # sırada (ya da tekrar denenecek)
+        SENDING = 2  # bir süreç aldı, gönderiyor
+        SENT = 3
+        FAILED = 4  # deneme hakkı bitti
+
+        strings = {PENDING: "Sırada", SENDING: "Gönderiliyor", SENT: "Gönderildi", FAILED: "Gönderilemedi"}
+
+
 class PieceOfDebt(db.Entity):
     id = PrimaryKey(int, auto=True)
     logs_set = Set(Log)
@@ -1308,6 +1436,23 @@ class SandikRule(db.Entity):
     def evaluate_value_formula(self, **kwargs):
         return self.calculate_formula(formula=self.value_formula, **kwargs)
 
+    @classmethod
+    def variables_of_type(cls, rule_type):
+        """Kural türünde kullanılabilecek değişkenler.
+
+        Borç limiti hisse için hesaplanır (aidat ve üyelik süresi bilinir), taksit kuralı yalnızca borç miktarıyla,
+        hisse kuralı hiçbir değişkenle. Başka türde kullanılan değişkenin değeri yoktur ve kural ilk kullanıldığında
+        hata verirdi; bu yüzden kural eklenirken reddedilir (`sandik/utils.py -> add_sandik_rule_to_sandik`).
+        """
+        variable = cls.FORMULA_VARIABLE
+        return {
+            cls.TYPE.MAX_AMOUNT_OF_DEBT: (variable.TOTAL_AMOUNT_OF_CONTRIBUTION_PAID_BY_THE_MEMBER,
+                                          variable.TOTAL_AMOUNT_OF_CONTRIBUTION_PAID_BY_THE_SHARE,
+                                          variable.MEMBERSHIP_MONTHS),
+            cls.TYPE.MAX_NUMBER_OF_INSTALLMENT: (variable.AMOUNT_OF_DEBT,),
+            cls.TYPE.MAX_NUMBER_OF_SHARE: (),
+        }.get(int(rule_type), ())
+
     class TYPE:
         MAX_AMOUNT_OF_DEBT = 1
         MAX_NUMBER_OF_INSTALLMENT = 2
@@ -1332,11 +1477,13 @@ class SandikRule(db.Entity):
         TOTAL_AMOUNT_OF_CONTRIBUTION_PAID_BY_THE_MEMBER = "uye_toplam_aidat"
         TOTAL_AMOUNT_OF_CONTRIBUTION_PAID_BY_THE_SHARE = "hisse_toplam_aidat"
         AMOUNT_OF_DEBT = "borc-miktari"
+        MEMBERSHIP_MONTHS = "uyelik_ay"
 
         strings = {
             TOTAL_AMOUNT_OF_CONTRIBUTION_PAID_BY_THE_MEMBER: "Üyenin ödediği toplam aidat miktarı",
             TOTAL_AMOUNT_OF_CONTRIBUTION_PAID_BY_THE_SHARE: "Hisse için ödenen toplam aidat miktarı",
             AMOUNT_OF_DEBT: "Borç miktarı",
+            MEMBERSHIP_MONTHS: "Üyelik süresi (ay)",
         }
 
         functions = {
@@ -1346,6 +1493,8 @@ class SandikRule(db.Entity):
             TOTAL_AMOUNT_OF_CONTRIBUTION_PAID_BY_THE_SHARE: lambda whose=None,
                                                                    amount=None: whose.total_amount_of_paid_contribution(),
             AMOUNT_OF_DEBT: lambda whose=None, amount=None: amount,
+            MEMBERSHIP_MONTHS: lambda whose=None, amount=None: (
+                whose.member_ref if isinstance(whose, Share) else whose).membership_months(),
         }
 
     class ARITHMETIC_OPERATOR:

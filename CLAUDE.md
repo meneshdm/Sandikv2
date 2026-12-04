@@ -72,7 +72,9 @@ Kilit kavramlar:
   ayrı anahtar **yoktur**: `0` = istemiyorum, `1`-`28` = ayın o günü. Anahtarı olmayan kullanıcı
   varsayılanları (1 ve 25) kullanır, yani mevcut ve yeni kullanıcılar baştan mail alır.
   Yazma yalnızca `auth/db.py` → `update_reminder_preference` üzerinden yapılır; o da
-  `update_member_preferences` gibi Json'daki diğer anahtarlara dokunmaz.
+  `update_member_preferences` gibi Json'daki diğer anahtarlara dokunmaz. Aynı Json'da yönetici ön hatırlatması
+  (`ManagerReminderPreference`) ve "site bildirimleri e-postayla da gelsin" (`NotificationEmailPreference`, varsayılan
+  kapalı; bkz. "Site bildirimlerinin e-postası") de durur.
 - **`Member.preferences`**: kişinin **o sandıktaki üyeliğine** ait tercihler; aynı kalıpta bir Json
   sütunu. `WebUser.preferences` ile karıştırılmamalı, ikisinin sayfaları da ayrıdır — bkz.
   "Üye tercihleri".
@@ -87,7 +89,7 @@ Kilit kavramlar:
 | `sandik` | `/sandik/` | Sandık, üye, hisse, güven bağı, kurallar |
 | `transaction` | `/sandik/<id>/` | Para giriş/çıkışı, aidat, borç, taksit |
 | `website_transaction` | `/websitesi-masraflari/` | Sitenin kendi gider kaydı |
-| `backup` | `/yedek/` | Veritabanının JSON olarak dışa/içe aktarımı |
+| `backup` | `/yedek/` | Veritabanının JSON olarak dışa/içe aktarımı; `sandik_backup.py`: tek sandığın Excel/SQL yedeği (bkz. "Sandık yedeği") |
 | `bot` | — | E-posta (`email_bot.py`), SMS (NetGSM), Kuveyt Türk API |
 | `bugfixs` | — | Tek seferlik veri düzeltme scriptleri (`.env`'i, yani **gerçek veritabanını** kullanır) |
 | `blueprint_template` | — | Yeni modül açarken kopyalanacak iskelet |
@@ -313,6 +315,39 @@ ve geçmişini buradan okur (kullanıcı istedi: sandık borcu diğer borçları
   (iç içe Pony `db_session`'ında çalışır).
 - "Borç geçmişim" sayfasının altında bu sayfaya bir bağlantı vardır.
 
+## Sandık yedeği (`/sandik/<id>/yedek`)
+
+Kullanıcı istedi: gecelik site yedeğinin yanında her sandığın yöneticisine yalnızca o sandığa ait bir yedek; asıl önemli
+olan Excel gibi okunabilir bir yedek, yanında SQL. Yalnızca isteyene, sıklığı yönetici seçer (her gün / her ay).
+
+- **Yalnızca sandıkta yönetici yetkisi** (`SandikAuthorityType.is_admin`) olanlar (kullanıcı istedi; yazma/okuma yetkisi
+  yetmez): `WebUser.get_admin_sandiks()`. Sayfa ve indirme uçları `sandik_authorization_required(permission="admin")`;
+  sol menüde "Sandık yedeği" yalnızca onlara görünür. Site yöneticisi sayfayı açar ama e-posta tercihi koyamaz.
+- **Dosyalar** `sandik/backup/sandik_backup.py`: `build_xlsx` (openpyxl; sayfalar: Özet, Üyeler, Hisseler, Para
+  hareketleri, Aidatlar, Borçlar, Taksitler, Ödeme dağılımı, Kurallar, Yetkililer, Banka hesapları, güven bağlıda ayrıca
+  Güven bağları ve Borç payları) ve `build_sql` (bellekte SQLite kurulup `iterdump()`; tablo/sütun adları MySQL'deki gibi
+  küçük harf, çoka çok yetki tablosu `sandikauthoritytype_webuser`). Tutarlar sayı hücresidir, biçimi `#,##0.00 "₺"`
+  (birimin sembolü). Üyeler sayfasındaki toplamlar `get_members_financial_summary`ten gelir, yani sitedekiyle aynıdır.
+  Satır başına sorgu atılmaz (`prefetch`; borç/iade ile tahsilat bağı sözlükle kurulur). Yazdırma ayarı: yatay, tek
+  sayfa genişliği.
+- **Kişisel veri**: üyelerin telefonu, e-postası ve birincil IBAN'ı girer (kullanıcı istedi: yönetici bunları "Üye özeti"
+  sayfasında zaten görüyor). Kullanıcı tablosundan parola özeti, TC, tercihler girmez; seyir defteri (Log) hiç girmez.
+- **Tercih** `WebUser.preferences["sandik_backup"]` = `{"<sandık>": "daily"|"monthly"}`, son gönderim
+  `["sandik_backup_sent"]` = `{"<sandık>": "YYYY-MM-DD"}` (`SandikBackupPreference`, entity değil). Varsayılan kapalı.
+  Yazma `auth/db.py → update_sandik_backup_preference` (yönetici yetkisi olmayan sandık atılır) ve
+  `mark_sandik_backup_sent`. Arayüz: sandıktaki yedek sayfası, `/tercihlerim` ve `/tercih/<token>`daki "Sandık yedeği"
+  kartı (sandık başına seçim kutusu, `backup_frequency-<id>`; alan sayısı kişiye göre değiştiği için WTForms alanı değil).
+- **Gönderim** `sandik/utils/sandik_backup_email.py`, gecelik akışın son adımı. Mükerrer engeli son gönderim günüdür
+  (`SandikBackupPreference.is_due`): günlükte o gün, aylıkta o ay gönderildiyse gönderilmez; yani aylık yedek ayın ilk
+  gecesi gider, tercih ay ortasında açılırsa ilki ertesi gece gelir, kaçan gece sonraki gece telafi edilir (hatırlatmadan
+  farklı olarak burada kayıt tutulur). Kişi başına tek e-posta, sırası gelen bütün sandıkların dosyaları ekte; dosyalar
+  sandık başına bir kez üretilir. Ekler `email_bot.send_html_email(..., attachments=[(ad, bayt, MIME)])`. Kapatma valfi
+  ve test adresi hatırlatmalarla ortak; test adresine gönderim işaretlenmez. Şablon `email/sandik_backup.html`.
+- Elle: `clock.py --yedek [--kuru] [--html=x.html]`.
+- Duyurusu `announcement.py` → `sandik_yedegi` (kitle `isleyen_sandik_baskanlari`: işleyen sandıklarda yönetici yetkisi
+  olanlar; özelliği açmış olana da gider, kullanıcı istedi; son gün 2027-01-31).
+- Testler `tests/test_sandik_backup.py`.
+
 ## Parola sıfırlama (`/parola-sifirla`, `/parola-sifirla/<jeton>`)
 
 Kurallar, metinler ve jeton `sandik/auth/password_reset.py`dedir; bu dosya myilmaz_tr deposundaki apartman,
@@ -339,6 +374,8 @@ betiktir. Betik her gece çalıştığı için "hangi işin sırası geldi" kara
 | Ödeme hatırlatması — geçmiş + bu ayın ödenmemiş ödemeleri | kişinin seçtiği iki gün (varsayılan **1** ve **25**) | `reminder.run_payment_reminder` |
 | Yönetici ön hatırlatması — yarın kime gidecek | isteyen yöneticiye, üyelerin gününden bir gün önce | `manager_reminder.run_manager_reminder` |
 | Yeni özellik duyuruları | son günü geçmemiş her duyuru, hedef kişi başına bir kez | `announcement.run_announcements` |
+| Sandık yedeği (Excel + SQL) | isteyen yöneticiye, seçtiği sıklıkta (her gün / her ay) | `sandik_backup_email.run_sandik_backup_email` |
+| E-posta kuyruğunda kalanlar + eski satırların silinmesi | her çalıştırmada (asıl işi web işçisi yapar) | `clock.run_email_queue` |
 
 **Tek bir hatırlatma vardır, kişi ayda iki gününü seçer** (`ReminderPreference`; tercih sayfasında
 "1. hatırlatma", "2. hatırlatma"). İkisi de açılıp kapatılabilir; tercihi olmayan kullanıcı varsayılanları
@@ -412,8 +449,8 @@ istenmiyor. Altyapı geneldir, **duyuru veridir**:
 - Gecelik iş son günü (`last_day`) geçmemiş bütün duyuruları dener: deploy'dan sonraki ilk gece gider, son güne
   kadar hedefe yeni giren de alır. Son gün geçince duyuru hiçbir şey yapmaz; **temizlik**: `ANNOUNCEMENTS`taki
   satır ve şablonu silinir (kişilerdeki işaretler zararsız kalır).
-- **Hedef kitleler** (`AUDIENCES`, yeniden kullanılır): `sandik_yoneticileri` (etkin herhangi bir sandıkta işlem girme yetkisi olanlar; borç talebi duyurusu için kullanıcı "bütün yöneticiler" dedi), `isleyen_sandik_yoneticileri` (işleyen sandıkta işlem girme
-  yetkisi olanlar), `isleyen_sandik_uyeleri`. "İşleyen sandık" istatistik sayfasının ölçütüdür
+- **Hedef kitleler** (`AUDIENCES`, yeniden kullanılır): `isleyen_sandik_yoneticileri` (işleyen sandıkta işlem girme
+  yetkisi olanlar), `isleyen_sandik_baskanlari` (yalnızca yönetici yetkisi), `isleyen_sandik_uyeleri`. "İşleyen sandık" istatistik sayfasının ölçütüdür
   (`intro/utils.py → collect_sandik_facts`, `is_recently_active`: etkin, ≥3 aktif üye, ≥20 para hareketi, son 6
   ayda hareket). Kullanıcı sordu: açılıp hiç kullanılmamış deneme sandıklarının yöneticilerine duyuru gitmesin.
   2026-11 gerçek veride bu ölçütle 15 yöneticiden 6'sı kaldı. Yeni bir kitle gerekirse buraya fonksiyon eklenir.
@@ -472,6 +509,61 @@ hiçbir yerde** `os.getenv` ile okunmaz.
   gider. Bağlantı **ilk gönderimde** açılır — betik her gece çalışıp çoğu gece hiç mail göndermez.
 - Bir alıcıdaki hata döngüyü kesmez: kayda yazılıp sıradakine geçilir, sonuçta kaç tanesinin
   gönderilemediği raporlanır.
+- `send_email` gönderen reddettiğinde (`SMTPSenderRefused`) 60 sn bekleyip yeniden dener; **deneme hakkı kalmadıysa
+  beklemez** (`trials_remaining=0`, web işçisi bekletilmesin).
+
+### E-posta kuyruğu (`sandik/utils/email_queue.py`, `EmailQueue`)
+
+Kullanıcı istedi (2026-12): bir isteğin içinde oluşan e-posta istekte SMTP'ye çıkmasın, **veritabanındaki bir
+kuyruğa** yazılsın; kuyruğu ayrı bir görev değil **web işçisi** boşaltsın. Bir istekten e-posta gönderen yeni kod
+(site bildirimleri, ileride borç talebi ...) doğrudan `email_bot`u değil `email_queue.enqueue(to_address, subject,
+html, source)`ı çağırır. Gecelik işin kendi e-postaları (hatırlatma, duyuru, sandık yedeği; yedek ekli) kuyruğa
+girmez, betik zaten istek dışında çalışır.
+
+- **Yazma isteğin veritabanı işlemindedir**: istek hata verip geri alınırsa e-posta da kuyruktan kalkar. HTML o anda
+  basılır (şablon, mutlak adres, tercih jetonu uygulama bağlamı ister); konu tek satıra indirilir.
+- **Boşaltma yanıt tarayıcıya gittikten sonradır** (`response.call_on_close`, `drain_safely`): Pony `db_session`'ı
+  o sırada kapanmış, satır yazılmıştır. PythonAnywhere'de thread yoktur, istekten uzun yaşayan alt süreç öldürülür;
+  gönderim aynı işçide olur ve o sürede işçi başka istek almaz. Bu yüzden bir boşaltma en fazla `WEB_MAX_ITEMS` (5)
+  e-posta ve `WEB_TIME_BUDGET_SECONDS` (20 sn) sürer, tek SMTP bağlantısı açılır (yalnızca gönderilecek varsa) ve
+  hata olunca beklenmez: yeniden deneme kuyruğun işidir.
+- **Yeniden deneme**: gönderilemeyen satır `RETRY_DELAYS` (1 dk, 5 dk, 30 dk, 2 sa, 6 sa, 24 sa) sonra yeniden
+  denenir, `MAX_ATTEMPTS` (7) denemeden sonra "gönderilemedi" (`FAILED`) olur; her hata sunucu hata günlüğüne
+  `[HATA] E-posta gönderilemedi ...` diye yazılır, satırda `last_error` durur. Sunucuya bağlanılamazsa boşaltma durur
+  (sıradakilerin hakkı yanmaz).
+- **Sırası gelen satıra e-posta eklemeyen istekler de bakar** (`install`, `app.py → initialize_email_queue`): HTML
+  yanıtlarında süreç başına en fazla dakikada bir (`CHECK_INTERVAL_SECONDS`) yanıttan sonra boşaltma çalışır; boşsa
+  tek bir sorgudur. Gecelik iş (`clock.py`, ayrıca `--kuyruk`) kalanları gönderir, gönderilenleri 7, gönderilemeyenleri
+  30 gün sonra siler (`cleanup`; satırlarda ad ve adres var).
+- **İki işçi aynı satırı almaz**: satır önce `SENDING` olarak işaretlenip kaydedilir (Pony iyimser denetimi; kaybeden
+  sıradakine geçer). Gönderirken öldürülen işçinin satırı `STALE_SENDING` (10 dk) sonra yeniden sıraya girer: e-posta
+  iki kez gidebilir ama kaybolmaz.
+- Kapatma valfi ve test adresi hatırlatmalarla ortaktır (`SANDIKv2_REMINDER_EMAIL_*`): valf kapalıyken ya da e-posta
+  ayarı yokken kuyruğa yazılmaz ve kuyruk boşaltılmaz; test adresi **gönderim anında** uygulanır.
+- Tablo alıcıyla ilişki kurmaz (kullanıcı silinse de gider) ve uygulamanın JSON yedeğine girmez. Yeni tablodur, şema
+  taşıması gerekmedi.
+- Testler `tests/test_email_queue.py`; `tests/conftest.py → smtp` fikstürü SMTP'ye çıkmadan gönderilenleri toplar.
+
+### Site bildirimlerinin e-postası (`sandik/utils/notification_email.py`)
+
+Kullanıcı istedi (2026-12): site bildirimleri (`general/db.py` → `create_notification`: üyelik başvurusu, güven bağı
+isteği, sandığa katılan üye, yeni hisse, siteye üye olan ...) isteyene e-postayla da gelsin. **Tercih varsayılan
+kapalıdır**: `WebUser.preferences["notification_email"]` (`NotificationEmailPreference`, entity değil; yalnızca `True`
+açıktır), `/tercihlerim` ve jetonlu `/tercih/<token>` sayfasındaki "Site bildirimleri" kartı
+(`auth/db.py → update_notification_email_preference`, `Log` yazar).
+
+- **Hemen gider, her bildirim ayrı e-postadır** (kullanıcı günlük özet yerine bunu seçti). `create_notification`
+  bildirimi oluşturunca `notification_email.queue()` çağırır: alıcı etkin ve istiyorsa e-posta **o anda** basılır
+  (`email/notification.html`; adresler `seo.absolute_url` ile asıl adrese göre mutlaktır, altında tercih bağlantısı)
+  ve **e-posta kuyruğuna** yazılır (bkz. "E-posta kuyruğu"; `source="bildirim"`). Gönderim yanıt tarayıcıya gittikten
+  sonradır, sayfa SMTP'yi beklemez. Yeni bir bildirim için ek bir şey yazmak gerekmez.
+- **Geri alınan bildirimin e-postası gitmez**: kuyruk satırı bildirimle aynı veritabanı işleminde yazılır
+  (`rollback_and_reload`, işlem sonu hatası ikisini birlikte geri alır). İlk sürüm e-postayı `g`de tutup yanıttan
+  sonra doğrudan gönderiyordu; kullanıcı istedi (2026-12), kuyruğa alındı.
+- İstek dışında (gecelik iş, betik) oluşan bildirim e-postayla gitmez. E-posta ayarı (`SANDIKv2_EMAIL_BOT_*`) yoksa
+  hiçbir şey yapılmaz; kapatma valfi ve test adresi hatırlatmalarla ortaktır (`SANDIKv2_REMINDER_EMAIL_*`).
+- Konu bildirimin başlığıdır, tek satıra indirilir (adlarda satır sonu olabilir). Testler
+  `tests/test_notification_email.py` (test istemcisi yanıtı kendiliğinden kapatmaz, `response.close()` çağrılır).
 
 ### Kullanıcı tercihi (`/tercihlerim`, `/tercih/<token>`)
 
@@ -1233,11 +1325,33 @@ olmaması gereken her karakter `FormulaError` (bir `ValueError`) verir.
 - Kuralları sunucudan okumak için PythonAnywhere konsolunda salt okunur bir sorgu yeterlidir (MySQL'de tablo adı
   küçük harf: `sandikrule`). API ile bir konsola komut göndermek için konsolun tarayıcıda bir kez açılmış olması gerekir.
 
+### Değişkenler ve kural türleri
+
+| Değişken | Değeri | Kullanılabildiği kural |
+|---|---|---|
+| `{uye_toplam_aidat}` | `whose.total_amount_of_paid_contribution()` | borç limiti |
+| `{hisse_toplam_aidat}` | aynı | borç limiti |
+| `{uyelik_ay}` | üyeliğin tamamlanan ay sayısı (`Member.membership_months`) | borç limiti |
+| `{borc-miktari}` | istenen borç | taksit sayısı |
+
+- Borç limiti hisse başına hesaplanır (`remaining_debt_balance` → `whose=share`); bu yüzden **`{uye_toplam_aidat}` de
+  hissenin ödediği aidatı verir**, adının aksine üyenin bütün hisselerini toplamaz (eskiden beri böyle; değiştirmek
+  sunucudaki kuralların sonucunu değiştirir). Taksit kuralı yalnızca `amount`, hisse kuralı hiçbir değişken almaz.
+- **Kural türüne ait olmayan değişken kural eklenirken reddedilir** (`SandikRule.variables_of_type`,
+  `sandik/utils.py → check_rule_variables_for_type`, `InvalidRuleFormula`). Eskiden kaydediliyor, değeri olmadığı için
+  kural ilk kullanıldığında 500 veriyordu. Sunucuda zaten kayıtlı kurallar denetlenmez.
+- **`{uyelik_ay}`** (2026-12, kullanıcı istedi): "yeni üye ilk N ay borç alamaz" sandık kuralıdır, borç limiti kuralına
+  koşul olarak yazılır (`{uyelik_ay}<3` → `0`, en üstte). Borç talebi özelliği (PR #77) kendi `wait_months` ayarı
+  yerine bunu kullanır; kural limit üzerinden işlediği için yöneticinin elle verdiği borçta da geçerlidir.
+  Ay, `relativedelta` ile tamamlanan aydır (15 Eylül → 15 Aralık'ta 3; 31 Ocak → 28 Şubat'ta 1); üyelik tarihi
+  ileride ise 0. Testler `tests/test_membership_months.py`.
+
 ## Bağımlılıklar
 
 Sunucu **Python 3.9**'dur: `requirements.txt`teki sürümler 3.9'u destekleyen son sürümlerdir (2026-11'de
 güncellendi). `cexprtk` 2026-11'de kaldırıldı (kurulu hâlde ~108 MB), yerine `simpleeval` geldi (bkz. "Kural formülleri"). Uygulama ana sitenin altında yayınlandığında sunucuya kurulan, ana deponun kökündeki birleşik
 `requirements.txt`tir; buradaki dosya onunla aynı sürümlerde tutulur.
+`openpyxl` (3.1.5) 2026-12'de sandık yedeğinin Excel'i için eklendi; ana depoda başka uygulamalar için zaten kuruluydu.
 
 ## Yerelde çalıştırma ve test
 

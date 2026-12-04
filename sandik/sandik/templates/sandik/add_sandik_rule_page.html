@@ -12,7 +12,7 @@
       let stringAfterCursor = activeElement.value.substring(activeElement.selectionEnd);
       activeElement.value = stringBeforeCursor + text + stringAfterCursor;
       activeElement.focus();
-      activeElement.setSelectionRange(cursorNewPosition, cursorNewPosition);
+      activeElement.setSelectionRange(newCursorPosition, newCursorPosition);
     }
   }
 
@@ -26,6 +26,12 @@
             {% for key, text in SandikRule.FORMULA_VARIABLE.strings.items() %}
               <span id="{{ key }}" class="btn btn-sm btn-primary formula_variable_button" style="margin-bottom: 10px;">{{ text }}</span>
             {% endfor %}
+          </div>
+          <div class="row text-muted text-left" style="margin: 0 10px 12px; font-size: 12px; line-height: 1.5;">
+            Aidat ve üyelik süresi yalnızca <b>en fazla borç</b> kuralında, borç miktarı yalnızca <b>taksit sayısı</b>
+            kuralında kullanılabilir; hisse sayısı kuralına yalnızca sayı yazılır.<br>
+            Örnek: yeni üyeler ilk 3 ay borç alamasın → en fazla borç kuralı, koşul <code>{uyelik_ay}&lt;3</code>,
+            değer <code>0</code>. Kurallar sırayla denendiği için bu kural en üstte olmalıdır.
           </div>
           <!-- Matematiksel işlemler -->
           <div class="row">
