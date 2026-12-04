@@ -33,7 +33,7 @@ if os.path.exists(DB_FILE):
 from passlib.hash import pbkdf2_sha256 as hasher  # noqa: E402
 from pony.orm import db_session, flush  # noqa: E402
 
-from sandik.debt_request import db as dr_db, utils as dr_utils  # noqa: E402
+from sandik.debt_request import utils as dr_utils  # noqa: E402
 from sandik.transaction import utils as t_utils  # noqa: E402
 from sandik.utils import period as period_utils  # noqa: E402
 from sandik.utils.db_models import BankAccount, MoneyTransaction, SandikRule  # noqa: E402
@@ -57,7 +57,10 @@ with db_session:
                                    date_of_opening=months_ago(24))
     R = SandikRule.TYPE
     factories.make_sandik_rule(sandik=sandik, created_by=admin, type=R.MAX_AMOUNT_OF_DEBT,
-                               value_formula="{hisse_toplam_aidat}*3")
+                               value_formula="{hisse_toplam_aidat}*3", order=1)
+    # Yeni üye ilk 3 ay borç alamaz: ayrı ayar değil, borç limiti kuralı (en üstte)
+    factories.make_sandik_rule(sandik=sandik, created_by=admin, type=R.MAX_AMOUNT_OF_DEBT,
+                               value_formula="0", condition_formula="{uyelik_ay}<3", order=0)
     for order, (cond, val) in enumerate([("{borc-miktari}<2500", "5"), ("{borc-miktari}<10000", "10"),
                                          ("{borc-miktari}<22500", "15"), ("", "20")], start=1):
         factories.make_sandik_rule(sandik=sandik, created_by=admin, type=R.MAX_NUMBER_OF_INSTALLMENT,
@@ -92,10 +95,12 @@ with db_session:
                                       creation_type=MoneyTransaction.CREATION_TYPE.BY_MANUEL,
                                       type=MoneyTransaction.TYPE.EXPENSE, amount=amount, date=months_ago(1))
     flush()
-    dr_db.update_settings(sandik, updated_by=admin, is_enabled=True, wait_months=3)
+    sandik.is_debt_request_enabled = True
     today = date.today()
     dr_utils.create_request(members["Mehmet"], Decimal(9000), today + timedelta(days=20), 10,
                             members["Mehmet"].web_user_ref, note="Araba tamiri")
+    dr_utils.create_request(members["Mehmet"], Decimal(1500), today + timedelta(days=60), 3,
+                            members["Mehmet"].web_user_ref)
     dr_utils.create_request(members["Ahmet"], Decimal(6000), today + timedelta(days=5), 10,
                             members["Ahmet"].web_user_ref, note="Kira depozitosu")
     flush()
@@ -106,12 +111,13 @@ print(f"""
 Örnek veri hazır. Tarayıcıda {URL} açılacak. Parola herkes için: {PASSWORD}
   yonetici@example.com  -> Sol menü: Sandık yönetimi > Borç talepleri  ({URL}/sandik/{sandik_id}/borc-talepleri)
   yusuf@example.com     -> Sol menü: Borç iste (talebi yok, sohbeti baştan dener) ({URL}/sandik/{sandik_id}/borc-iste)
-  mehmet@example.com    -> Bekleyen talebi var
+  mehmet@example.com    -> Bekleyen iki talebi var
   fatma@example.com     -> Yeni üye, talep gönderemez
 Durdurmak için: Ctrl+C. Örnek veriyi sıfırlamak için betiği yeniden çalıştırın.
 """)
 
 from sandik.app import create_app  # noqa: E402
 
-threading.Timer(1.5, lambda: webbrowser.open(URL + "/giris")).start()
+if "--tarayici-acma" not in sys.argv:
+    threading.Timer(1.5, lambda: webbrowser.open(URL + "/giris")).start()
 create_app().run(host="127.0.0.1", port=5055, debug=False)
